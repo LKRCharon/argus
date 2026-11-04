@@ -9,6 +9,7 @@ import { sendingDefaults } from "./permissions";
 import { desktopDataRoot } from "./platform";
 
 const port = Number(process.env.ARGUS_WEB_PORT ?? 18943);
+const version = "0.3.0";
 if (!Number.isInteger(port) || port < 1024 || port > 65535) throw new Error("Invalid ARGUS_WEB_PORT");
 const dataRoot = process.env.ARGUS_WEB_DATA ?? desktopDataRoot();
 mkdirSync(dataRoot, { recursive: true, mode: 0o700 });
@@ -66,8 +67,8 @@ const server = Bun.serve<Client>({
         return json({ error: "Not found" }, 404);
       }
       if (request.method !== "GET") return json({ error: "Method not allowed" }, 405);
-      if (path === "/api/session") return json({ token, version: "0.2.0", transport: "desktop-ipc", platform: process.platform, sendingDefaults });
-      if (path === "/api/status") return json({ service: "argus-desktop-web", version: "0.2.0", platform: process.platform, desktopConnected: bridge.ipc.connected, release, sendingDefaults });
+      if (path === "/api/session") return json({ token, version, transport: "desktop-ipc", platform: process.platform, sendingDefaults });
+      if (path === "/api/status") return json({ service: "argus-desktop-web", version, platform: process.platform, desktopConnected: bridge.ipc.connected, release, sendingDefaults });
       if (path === "/api/projects") return json(await bridge.projects());
       if (path === "/api/threads") return json(await bridge.list(url.searchParams.get("cursor"), url.searchParams.has("projectId") ? threadId(url.searchParams.get("projectId")) : null));
       if (path === "/api/history") return json(await bridge.history(threadId(url.searchParams.get("threadId")), url.searchParams.get("cursor")));

@@ -1,4 +1,4 @@
-import { cpSync, existsSync, mkdirSync, readFileSync, renameSync, symlinkSync, lstatSync, unlinkSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, symlinkSync, lstatSync, unlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { createHash } from "node:crypto";
@@ -12,13 +12,22 @@ if (!existsSync(config.authFile)) throw new Error("OJ verifier must already exis
 const source = resolve(import.meta.dir, ".."), release = join(root, "releases", new Date().toISOString().replaceAll(/[:.]/g, "-") + "-" + crypto.randomUUID().slice(0, 6));
 const target = join(release, "packages/desktop-bridge");
 mkdirSync(join(target, "src"), { recursive: true, mode: 0o700 });
-const hash = createHash("sha256");
 for (const name of ["gateway.ts", "gateway-auth.ts", "security.ts"]) {
-  const content = readFileSync(join(source, "src", name));
-  cpSync(join(source, "src", name), join(target, "src", name)); hash.update(name + "\0").update(content);
+  cpSync(join(source, "src", name), join(target, "src", name));
 }
 if (!existsSync(join(source, "gateway-web/login.js"))) throw new Error("Build the gateway login assets first");
+if (!existsSync(join(source, "web/app.js"))) throw new Error("Build the desktop web assets first");
 cpSync(join(source, "gateway-web"), join(target, "gateway-web"), { recursive: true });
+cpSync(join(source, "web"), join(target, "web"), { recursive: true });
+const hash = createHash("sha256");
+function hashTree(path: string, relative = "") {
+  for (const entry of readdirSync(path, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
+    const name = relative + entry.name;
+    if (entry.isDirectory()) hashTree(join(path, entry.name), name + "/");
+    else if (entry.isFile()) hash.update(name + "\0").update(readFileSync(join(path, entry.name)));
+  }
+}
+hashTree(target);
 const revision = process.argv.find(argument => argument.startsWith("--revision="))?.slice(11) ?? null;
 if (revision !== null && !/^[a-f0-9]{40}$/.test(revision)) throw new Error("Invalid revision");
 writeFileSync(join(release, "release.json"), JSON.stringify({ commit: revision, sourceSha256: hash.digest("hex"), installedAt: new Date().toISOString() }, null, 2), { mode: 0o600 });

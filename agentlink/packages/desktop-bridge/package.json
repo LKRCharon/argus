@@ -1,6 +1,6 @@
 {
   "name": "@agentlink/desktop-bridge",
-  "version": "0.1.0",
+  "version": "0.3.0",
   "private": true,
   "type": "module",
   "scripts": {
@@ -9,6 +9,7 @@
   },
   "dependencies": {
     "dompurify": "^3.4.17",
+    "lucide": "^1.68.0",
     "marked": "^18.1.1"
   }
 }

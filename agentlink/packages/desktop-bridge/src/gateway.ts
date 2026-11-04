@@ -7,7 +7,7 @@ import { responseHeaders, validToken } from "./security";
 export interface GatewayDevice { id: string; name: string; upstream: string }
 export interface GatewayOptions {
   origin: string; basePath: string; authFile: string; devices: GatewayDevice[];
-  allowedUsers: string[]; port?: number; assets?: string; auth?: GatewayAuth;
+  allowedUsers: string[]; port?: number; assets?: string; webAssets?: string; auth?: GatewayAuth;
 }
 // This package also typechecks browser sources with lib.dom. The Bun backend
 // supports handshake headers in its WebSocket constructor; browsers do not.
@@ -34,6 +34,8 @@ export function createGateway(options: GatewayOptions) {
   if (!Array.isArray(options.allowedUsers) || !options.allowedUsers.length || options.allowedUsers.some(user => typeof user !== "string" || !user || user.length > 64)) throw new Error("Configure the OJ accounts allowed to control devices");
   const auth = options.auth ?? new GatewayAuth(options.authFile, Date.now, 12 * 60 * 60 * 1000, options.allowedUsers);
   const assets = options.assets ?? join(import.meta.dir, "../gateway-web");
+  const webAssets = options.webAssets ?? join(import.meta.dir, "../web");
+  const desktopFiles: Record<string, string> = { "/": "index.html", "/app.js": "app.js", "/style.css": "style.css" };
   const clients = new Set<ServerWebSocket<Client>>();
   const headers = { ...responseHeaders, "Strict-Transport-Security": "max-age=31536000", "X-Frame-Options": "DENY" };
   const json = (value: unknown, status = 200, extra = {}) => Response.json(value, { status, headers: { ...headers, ...extra } });
@@ -90,6 +92,11 @@ export function createGateway(options: GatewayOptions) {
         const upstream = new URL(rest.slice(slash) + url.search, device.upstream);
         // A leading // must never turn a user-controlled path into a host.
         if (upstream.origin !== device.upstream) return json({ error: "Invalid path" }, 400);
+        if (request.method === "GET" && desktopFiles[upstream.pathname]) {
+          const file = Bun.file(join(webAssets, desktopFiles[upstream.pathname]));
+          if (!await file.exists()) return json({ error: "控制界面暂不可用" }, 503);
+          return new Response(file, { headers });
+        }
         if (upstream.pathname === "/api/events") {
           if (!sameOrigin(request) || request.method !== "GET") return json({ error: "Origin rejected" }, 403);
           if (clients.size >= 64) return json({ error: "Too many connections" }, 429);

@@ -8,6 +8,10 @@
 
 公网部署打开配置的 HTTPS 域名，使用允许的 OJ 账号和原密码登录，再选择 Mac 或 Windows。网页、API 和 WebSocket 均需登录。部署、Windows 受控端及回退方式见 [gateway.md](docs/gateway.md)。下面的本机 SSH 入口仍可使用。
 
+控制界面适配桌面和安卓浏览器。移动端使用会话菜单切换设备、项目和会话，输入框保留换行，发送和停止通过按钮操作。此版本不包含独立 Android APK；系统通知与后台保活也不在浏览器控制范围内。
+
+从 0.3.0 起，公网网关统一提供控制界面资源，设备端仍负责各自的 API 和会话执行。网关界面兼容现有 0.2.0 桌面桥接，更新网关不需要重启 Codex App 或替换 Windows 端。
+
 Windows 运行 [Open-Codex-Web.cmd](deploy/windows/Open-Codex-Web.cmd)，打开 `http://127.0.0.1:18943/`。需要 Windows OpenSSH，以及已能免交互登录中转服务器的 SSH 别名 `myten`。可通过 PowerShell 的 `-Relay` 参数换用其他别名。
 
 - 直接选择已有会话继续工作；搜索只搜索已经加载的会话，底部可加载更多。
@@ -150,6 +154,15 @@ bun test
 bun run typecheck
 bun run desktop:build
 ```
+
+使用虚拟设备检查界面（不会连接或修改实际会话）：
+
+```bash
+bun run desktop:build
+bun run packages/desktop-bridge/test/ui-fixture.ts
+```
+
+浏览器打开 `http://127.0.0.1:4173/mac/`。如端口已占用，可设置 `ARGUS_FIXTURE_PORT`。
 
 完整套件包含 macOS/Unix 路径与 shell 测试，必须在 Mac 的持久工作目录中运行；将 Windows CRLF 工作树直接打包到 Mac，或从 `/tmp` 运行依赖持久目录的发布测试，都会产生环境性失败。Windows 的 `core.autocrlf` 也可能影响 `git archive`，生成验证归档时需显式禁用转换：
 

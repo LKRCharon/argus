@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pbkdf2Sync } from "node:crypto";
@@ -8,6 +8,9 @@ import { BackendWebSocket, createGateway } from "../src/gateway";
 
 const root = mkdtempSync(join(tmpdir(), "argus-gateway-test-"));
 const file = join(root, "users.json"), password = "test-only-long-password";
+const webAssets = join(root, "web");
+mkdirSync(webAssets);
+for (const name of ["index.html", "app.js", "style.css"]) writeFileSync(join(webAssets, name), `fixture ${name}`);
 const salt = Buffer.alloc(16, 7);
 function verifier(value = password) {
   return JSON.stringify({ version: 1, kdf: "pbkdf2_sha256", users: { owner: { salt: salt.toString("hex"), hash: pbkdf2Sync(value, salt, 600000, 32, "sha256").toString("hex") } } });
@@ -31,7 +34,7 @@ function setup() {
     websocket: { open(ws) { ws.send(JSON.stringify({ type: "connection", connected: true })); }, message(ws, message) { ws.send(message); } },
   });
   const deviceOrigin = `http://127.0.0.1:${upstream.port}`;
-  const gateway = createGateway({ origin, basePath: base, authFile: file, allowedUsers: ["owner"], port: 0, devices: [{ id: "windows", name: "Windows", upstream: deviceOrigin }] });
+  const gateway = createGateway({ origin, basePath: base, authFile: file, allowedUsers: ["owner"], port: 0, webAssets, devices: [{ id: "windows", name: "Windows", upstream: deviceOrigin }] });
   stops.push(() => upstream.stop(true), () => gateway.stop());
   const fetchGateway = (path: string, options: RequestInit = {}) => fetch(`http://127.0.0.1:${gateway.server.port}${path}`, { ...options, redirect: "manual", headers: { Host: "argus.example", ...Object.fromEntries(new Headers(options.headers)) } });
   const login = () => fetchGateway("/login", { method: "POST", headers: { Origin: origin, "Content-Type": "application/json" }, body: JSON.stringify({ username: "owner", password }) });
@@ -60,6 +63,18 @@ test("all device HTTP/WS endpoints need login; Host and cross-site requests fail
   for (const path of ["/api/session", `${base}/d/windows/`, `${base}/d/windows/api/session`, `${base}/d/windows/api/events`, `${base}/d/windows/app.js`]) expect((await fetchGateway(path)).status).toBe(401);
   expect((await fetchGateway("/login", { headers: { Host: "attacker.example" } })).status).toBe(403);
   expect((await fetchGateway("/login", { method: "POST", headers: { Origin: "https://attacker.example", "Content-Type": "application/json" }, body: "{}" })).status).toBe(403);
+  expect(received).toHaveLength(0);
+});
+
+test("authenticated desktop assets come from the gateway without contacting a device", async () => {
+  const { fetchGateway, login, received } = setup();
+  const cookie = (await login()).headers.get("set-cookie")!.split(";")[0];
+  for (const [path, name, contentType] of [["", "index.html", "text/html"], ["app.js", "app.js", "javascript"], ["style.css", "style.css", "text/css"]]) {
+    const response = await fetchGateway(`${base}/d/windows/${path}`, { headers: { Cookie: cookie } });
+    expect(response.status).toBe(200);
+    expect(response.headers.get("content-type")).toContain(contentType);
+    expect(await response.text()).toBe(`fixture ${name}`);
+  }
   expect(received).toHaveLength(0);
 });
 

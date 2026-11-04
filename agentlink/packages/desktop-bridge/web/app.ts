@@ -1,8 +1,14 @@
 import { marked } from "marked";
 import DOMPurify from "dompurify";
+import { ArrowUp, ChevronDown, createElement, FolderOpen, LogOut, Menu, Monitor, RefreshCw, Search, Square, SquarePen, X } from "lucide";
 
 type Row = Record<string, any>;
 const element = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
+const icons = { send: ArrowUp, chevron: ChevronDown, folder: FolderOpen, logout: LogOut, menu: Menu, monitor: Monitor, refresh: RefreshCw, search: Search, stop: Square, compose: SquarePen, close: X } as const;
+for (const node of document.querySelectorAll<HTMLElement>("[data-icon]")) {
+  const icon = icons[node.dataset.icon as keyof typeof icons];
+  if (icon) { const graphic = createElement(icon); graphic.setAttribute("aria-hidden", "true"); node.replaceChildren(graphic); }
+}
 const input = element<HTMLTextAreaElement>("input");
 const form = element<HTMLFormElement>("composer");
 let token = "", selected = "", socket: WebSocket | null = null, busy = false, canSend = false, running = false;
@@ -17,16 +23,23 @@ const storageKey = "argus-desktop-web:" + (location.pathname === "/" ? "" : loca
 const appBase = new URL("./", location.href);
 let deviceName = "目标设备", gateway: Row | null = null;
 let requestsSignature = "", renderFrame: number | undefined;
+const compactLayout = matchMedia("(max-width: 800px)");
 const currentSlot = () => selected || (draftProject ? "draft:" + draftProject : "");
 function stored(key: string): Row | null { try { return JSON.parse(localStorage.getItem(key) ?? "null"); } catch { return null; } }
 function saveDraft() { const slot = currentSlot(); if (slot) localStorage.setItem(storageKey + "draft:" + slot, input.value); }
+function setSidebar(open: boolean) {
+  const visible = compactLayout.matches && open;
+  element("sidebar").classList.toggle("collapsed", compactLayout.matches && !visible);
+  element("sidebar-scrim").hidden = !visible;
+  element("menu").setAttribute("aria-expanded", String(visible));
+}
 
 function notice(text = "") { element("notice").textContent = text; element("notice").hidden = !text; }
 async function api(path: string, body?: Row, retry = true): Promise<Row> {
   const response = await fetch(new URL(path.replace(/^\//, ""), appBase), body ? { method: "POST", headers: { "Content-Type": "application/json", "X-Argus-Token": token }, body: JSON.stringify(body) } : { cache: "no-store" });
-  if (response.status === 401 && gateway) { location.assign("/login"); throw new Error("请重新登录"); }
   if (response.status === 403 && body && retry) { token = (await api("/api/session")).token; return api(path, body, false); }
   const result = await response.json();
+  if (response.status === 401 && (gateway || result.login === "/login")) { location.assign("/login"); throw new Error("请重新登录"); }
   if (!response.ok) throw new Error(result.error ?? `HTTP ${response.status}`);
   return result;
 }
@@ -38,10 +51,11 @@ function connection(ready: boolean, text?: string) {
 }
 function controls() {
   input.disabled = !canSend;
-  element<HTMLButtonElement>("send").disabled = busy || !canSend || !input.value.trim();
-  element("send").textContent = running ? "追加指令" : "发送";
+  const send = element<HTMLButtonElement>("send");
+  send.disabled = busy || !canSend || !input.value.trim();
+  send.title = running ? "追加指令" : "发送";
+  send.setAttribute("aria-label", send.title);
   element("stop").hidden = !running || !activeTurn;
-  element("hint").textContent = running ? "执行中 · 发送会向当前任务追加指令" : "Enter 发送 · Shift + Enter 换行";
 }
 function pathLabel(path: string) { return path?.split(/[\\/]/).filter(Boolean).slice(-2).join(" / ") ?? ""; }
 function renderThreads() {
@@ -51,7 +65,7 @@ function renderThreads() {
     const button = document.createElement("button"); button.className = "thread"; button.classList.toggle("selected", thread.id === selected);
     const title = document.createElement("span"); title.textContent = thread.title;
     const cwd = document.createElement("small"); cwd.textContent = pathLabel(thread.cwd); button.append(title, cwd);
-    button.onclick = () => { void select(thread.id); if (innerWidth < 800) element("sidebar").classList.add("collapsed"); };
+    button.onclick = () => { void select(thread.id); setSidebar(false); };
     list.append(button);
   }
   element("more-threads").hidden = !threadCursor;
@@ -88,7 +102,7 @@ function newChat(projectId = projectSelect.value) {
   element("model").textContent = "项目默认模型";
   element("permissions").textContent = "发送默认：完全访问 · 无自动审批";
   element("empty-title").textContent = "在 " + project.name + " 开始工作";
-  element("empty-text").textContent = "发送后会在目标设备原 App 中创建并执行。草稿自动保存在本浏览器。";
+  element("empty-text").textContent = "执行设备：" + deviceName;
   input.value = localStorage.getItem(storageKey + "draft:" + currentSlot()) ?? "";
   localStorage.setItem(storageKey + "selected", currentSlot()); canSend = desktopReady; renderThreads(); controls(); notice(); input.focus();
 }
@@ -252,7 +266,7 @@ async function loadHistory(older: boolean) {
 async function select(id: string) {
   saveDraft();
   const currentGeneration = ++generation; selected = id; draftProject = ""; canSend = false; running = false; activeTurn = ""; historyCursor = null; turns = new Map(); liveView = null; liveRevision = -1; nodes.clear(); requestsSignature = "";
-  element("messages").replaceChildren(); element("requests").hidden = true; input.value = localStorage.getItem(storageKey + "draft:" + id) ?? "";
+  element("messages").replaceChildren(); element("requests").hidden = true; element("empty").hidden = false; input.value = localStorage.getItem(storageKey + "draft:" + id) ?? "";
   localStorage.setItem(storageKey + "selected", id);
   const thread = threads.find(thread => thread.id === id); element("title").textContent = thread?.title ?? "设备会话"; element("workspace").textContent = thread?.cwd ?? "";
   renderThreads(); controls(); notice("正在加载并连接 " + deviceName + " 上的会话…");
@@ -305,16 +319,20 @@ form.onsubmit = async event => {
   finally { busy = false; controls(); }
 };
 input.oninput = () => { saveDraft(); controls(); };
-input.onkeydown = event => { if (event.key === "Enter" && !event.shiftKey && !event.isComposing && event.keyCode !== 229) { event.preventDefault(); form.requestSubmit(); } };
+input.onkeydown = event => { if (event.key === "Enter" && !event.shiftKey && !event.isComposing && event.keyCode !== 229 && !matchMedia("(pointer: coarse)").matches) { event.preventDefault(); form.requestSubmit(); } };
 element("stop").onclick = () => { void api("/api/interrupt", { threadId: selected, turnId: activeTurn }).catch(error => notice(error.message)); };
 element<HTMLInputElement>("search").oninput = renderThreads;
 element("refresh").onclick = () => { void loadProjects().then(() => loadThreads()).catch(error => notice(error.message)); };
 projectSelect.onchange = () => { localStorage.setItem(storageKey + "project", projectSelect.value); void loadThreads().catch(error => notice(error.message)); };
-element("new-chat").onclick = () => newChat();
+element("new-chat").onclick = () => { if (projectSelect.value) { newChat(); setSidebar(false); } else newChat(); };
 element("more-threads").onclick = () => { void loadThreads(true).catch(error => notice(error.message)); };
 element("older").onclick = () => { void loadHistory(true).catch(error => notice(error.message)); };
-element("menu").onclick = () => element("sidebar").classList.toggle("collapsed");
-if (innerWidth < 800) element("sidebar").classList.add("collapsed");
+element("menu").onclick = () => setSidebar(element("sidebar").classList.contains("collapsed"));
+element("close-sidebar").onclick = () => { setSidebar(false); element("menu").focus(); };
+element("sidebar-scrim").onclick = () => setSidebar(false);
+document.addEventListener("keydown", event => { if (event.key === "Escape" && compactLayout.matches) setSidebar(false); });
+compactLayout.addEventListener("change", () => setSidebar(false));
+setSidebar(false);
 setInterval(() => { if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ type: "ping" })); }, 20000);
 setInterval(() => {
   if (!selected) void api("/api/status").then(status => connection(status.desktopConnected)).catch(() => connection(false));
@@ -332,7 +350,6 @@ async function start() {
       element("device-controls").hidden = false;
       element("logout").onclick = () => { saveDraft(); void fetch(gateway!.logoutUrl, { method: "POST", headers: { "X-Argus-Session-Csrf": gateway!.csrf } }).then(response => { if (response.ok) location.assign("/login"); else notice("退出失败，请重试"); }).catch(() => notice("退出失败，请重试")); };
     }
-    element("device-name").textContent = deviceName;
     element("execution-location").textContent = "执行保留在 " + deviceName;
     element("window-link").hidden = Boolean(gateway) || session.platform !== "darwin";
     input.placeholder = "向 " + deviceName + " 上的这个会话发送消息";
