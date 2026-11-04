@@ -1,0 +1,69 @@
+import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
+import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
+import { lstatSync, mkdirSync, readFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
+import { z } from "zod";
+import { CollaborationClient } from "./collaboration-client";
+import { CollaborationStore } from "./collaboration-store";
+
+const deviceId = z.string().regex(/^[a-z0-9-]{1,40}$/);
+const uuid = z.string().regex(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i);
+const requestId = z.string().regex(/^[a-zA-Z0-9_-]{8,80}$/);
+const cursor = z.string().max(1024).optional();
+const readOnly = { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false } as const;
+const write = { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: true } as const;
+
+async function toolCall(work: () => Promise<unknown>): Promise<CallToolResult> {
+  try {
+    const text = JSON.stringify(await work());
+    if (Buffer.byteLength(text, "utf8") > 256 * 1024) throw new Error("协作结果超出大小限制，请缩小查询范围");
+    return { content: [{ type: "text", text }] };
+  }
+  catch (error) { return { isError: true, content: [{ type: "text", text: error instanceof Error ? error.message.slice(0, 512) : "协作请求失败" }] }; }
+}
+
+export function createCollaborationMcpServer(client: CollaborationClient): McpServer {
+  const server = new McpServer({ name: "argus-desktop-collaboration", version: "0.4.0" }, {
+    instructions: "Argus 在设备所有者授权的 Mac 和 Windows Codex 桌面 App 之间委派任务。先列出设备和目标项目；任务在目标设备的现有项目中执行。创建任务时使用稳定的唯一 requestId，若连接中断，只查询同一编号，不要自动换编号重发。目标设备保留既有的完全访问默认设置。",
+  });
+  server.registerTool("argus_devices", {
+    title: "List Argus devices", description: "列出已配置设备及其桌面 App 连接状态。", inputSchema: z.object({}).strip(), annotations: readOnly,
+  }, async () => toolCall(() => client.listDevices()));
+  server.registerTool("argus_projects", {
+    title: "List device projects", description: "列出目标设备上可用于新建任务的项目。", inputSchema: z.object({ deviceId }).strip(), annotations: readOnly,
+  }, async ({ deviceId }) => toolCall(() => client.listProjects(deviceId)));
+  server.registerTool("argus_threads", {
+    title: "List device conversations", description: "列出目标设备的会话，可按项目和游标筛选。", inputSchema: z.object({ deviceId, projectId: uuid.optional(), cursor }).strip(), annotations: readOnly,
+  }, async ({ deviceId, projectId, cursor }) => toolCall(() => client.listThreads(deviceId, projectId, cursor)));
+  server.registerTool("argus_read_thread", {
+    title: "Read device conversation", description: "读取目标设备会话的有界历史，不会发送指令。", inputSchema: z.object({ deviceId, threadId: uuid, cursor }).strip(), annotations: readOnly,
+  }, async ({ deviceId, threadId, cursor }) => toolCall(() => client.history(deviceId, threadId, cursor)));
+  server.registerTool("argus_start_task", {
+    title: "Start a task on a device", description: "在指定设备的指定项目创建会话并提交任务。requestId 必须对同一请求保持不变；重复调用不会重复投递。", inputSchema: z.object({ requestId, deviceId, projectId: uuid, prompt: z.string().min(1).max(32000) }).strip(), annotations: write,
+  }, async input => toolCall(() => client.startTask(input)));
+  server.registerTool("argus_task_status", {
+    title: "Check delegated task", description: "按任务编号读取投递状态、目标会话和最近的助手结果。", inputSchema: z.object({ requestId }).strip(), annotations: readOnly,
+  }, async ({ requestId }) => toolCall(() => client.taskStatus(requestId)));
+  server.registerTool("argus_interrupt_task", {
+    title: "Stop delegated task", description: "按已确认的回合编号请求停止此前委派的运行中任务。", inputSchema: z.object({ requestId }).strip(), annotations: write,
+  }, async ({ requestId }) => toolCall(() => client.interruptTask(requestId)));
+  return server;
+}
+
+if (import.meta.main) {
+  try {
+    const root = process.env.ARGUS_GATEWAY_HOME ?? join(homedir(), "argus-desktop-gateway");
+    const config = JSON.parse(readFileSync(join(root, "config.json"), "utf8"));
+    const state = join(root, "state");
+    mkdirSync(state, { recursive: true, mode: 0o700 });
+    if (!lstatSync(state).isDirectory() || lstatSync(state).isSymbolicLink()) throw new Error("Invalid state directory");
+    const store = new CollaborationStore(join(state, "collaboration.sqlite"));
+    const server = createCollaborationMcpServer(new CollaborationClient(config.devices, store));
+    await server.connect(new StdioServerTransport(process.stdin, process.stdout, { maxBufferSize: 2 * 1024 * 1024 }));
+  } catch {
+    process.stderr.write("Argus collaboration MCP could not start.\n");
+    process.exitCode = 1;
+  }
+}

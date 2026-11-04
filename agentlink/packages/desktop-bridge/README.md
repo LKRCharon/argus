@@ -12,6 +12,8 @@
 
 从 0.3.0 起，公网网关统一提供控制界面资源，设备端仍负责各自的 API 和会话执行。网关界面兼容现有 0.2.0 桌面桥接，更新网关不需要重启 Codex App 或替换 Windows 端。
 
+从 0.4.0 起，Mac 和 Windows 上的 Codex 可通过 SSH 启动网关侧的协作 MCP，查询另一台设备的项目、委派新任务并读取进度。部署与配置见 [协作说明](docs/collaboration.md)。
+
 Windows 运行 [Open-Codex-Web.cmd](deploy/windows/Open-Codex-Web.cmd)，打开 `http://127.0.0.1:18943/`。需要 Windows OpenSSH，以及已能免交互登录中转服务器的 SSH 别名 `myten`。可通过 PowerShell 的 `-Relay` 参数换用其他别名。
 
 - 直接选择已有会话继续工作；搜索只搜索已经加载的会话，底部可加载更多。
