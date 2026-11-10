@@ -1,23 +1,24 @@
-:root { color-scheme: light dark; font: 14px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei", sans-serif; color: #26292d; background: #f7f7f6; --field: #fff; --border: #d8dcde; --muted: #737a80; --accent: #285da8; }
+:root { color-scheme: light dark; font: 14px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei", sans-serif; color: #242629; background: #f6f6f5; --field: #fff; --border: #d7dad8; --muted: #74787c; --accent: #286b88; }
 * { box-sizing: border-box; letter-spacing: 0; }
 body { display: grid; min-height: 100dvh; margin: 0; padding: 24px; place-items: center; }
-main { width: min(100%, 360px); }
-.brand { margin-bottom: 48px; font-size: 20px; font-weight: 680; }
-h1 { margin: 0; font-size: 24px; font-weight: 650; }
-.subtitle { margin: 5px 0 0; color: var(--muted); }
-form { margin-top: 28px; }
-label { display: block; margin: 16px 0 6px; font-size: 12px; font-weight: 600; }
-input, button { width: 100%; min-height: 44px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 6px; font: inherit; }
+main { width: min(100%, 344px); padding-bottom: 5vh; }
+.brand { display: flex; align-items: center; gap: 9px; margin-bottom: 48px; font-size: 15px; font-weight: 650; }
+.brand-symbol { display: grid; place-items: center; width: 25px; height: 25px; border-radius: 6px; background: #2b2e2f; color: #fff; font-size: 12px; }
+h1 { margin: 0; font-size: 23px; font-weight: 600; }
+form { margin-top: 26px; }
+label { display: block; margin: 15px 0 7px; color: var(--muted); font-size: 12px; font-weight: 560; }
+input, button { width: 100%; min-height: 42px; padding: 9px 12px; border: 1px solid var(--border); border-radius: 6px; font: inherit; }
 input { background: var(--field); color: inherit; }
 input:focus-visible, button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-button { margin-top: 24px; border-color: #30353a; background: #30353a; color: #fff; cursor: pointer; }
-button:hover:not(:disabled) { background: #181b1e; }
+button { margin-top: 25px; border-color: #2d3031; background: #2d3031; color: #fff; font-weight: 560; cursor: pointer; }
+button:hover:not(:disabled) { background: #171a1b; }
 button:disabled { opacity: .5; cursor: default; }
-#notice { min-height: 22px; margin: 12px 0 0; color: #a23d39; font-size: 12px; }
+#notice { min-height: 22px; margin: 12px 0 0; color: #aa4742; font-size: 12px; }
 @media (prefers-color-scheme: dark) {
-  :root { color: #e8e9ea; background: #191a1b; --field: #242527; --border: #4a4d50; --muted: #a9aeb2; --accent: #92b9f7; }
-  button { border-color: #e4e6e7; background: #e4e6e7; color: #202224; }
+  :root { color: #e7e9e8; background: #252626; --field: #333535; --border: #4a4d4b; --muted: #aaaead; --accent: #88bad0; }
+  .brand-symbol { background: #e7e9e8; color: #252626; }
+  button { border-color: #e7e9e8; background: #e7e9e8; color: #242626; }
   button:hover:not(:disabled) { background: #fff; }
-  #notice { color: #f09c97; }
+  #notice { color: #ef9b96; }
 }
 @media (max-width: 800px) { body { padding: 24px max(20px, env(safe-area-inset-right)) 24px max(20px, env(safe-area-inset-left)); } input { font-size: 16px; } }

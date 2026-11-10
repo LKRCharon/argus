@@ -1,5 +1,10 @@
 # Argus Desktop Web
 
+## 0.4.1
+
+- Reworked the controller around a compact device switcher, project navigation, grouped conversations, and a smaller composer based on the installed Codex desktop design tokens.
+- Refined phone portrait and landscape layouts and aligned the login page with the controller.
+
 ## 0.4.0
 
 - Added an SSH-launched MCP server for device discovery, project and conversation reads, task delegation, progress checks, and interruption.

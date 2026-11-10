@@ -25,7 +25,7 @@ async function toolCall(work: () => Promise<unknown>): Promise<CallToolResult> {
 }
 
 export function createCollaborationMcpServer(client: CollaborationClient): McpServer {
-  const server = new McpServer({ name: "argus-desktop-collaboration", version: "0.4.0" }, {
+  const server = new McpServer({ name: "argus-desktop-collaboration", version: "0.4.1" }, {
     instructions: "Argus 在设备所有者授权的 Mac 和 Windows Codex 桌面 App 之间委派任务。先列出设备和目标项目；任务在目标设备的现有项目中执行。创建任务时使用稳定的唯一 requestId，若连接中断，只查询同一编号，不要自动换编号重发。目标设备保留既有的完全访问默认设置。",
   });
   server.registerTool("argus_devices", {

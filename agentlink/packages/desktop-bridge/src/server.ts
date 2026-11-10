@@ -9,7 +9,7 @@ import { sendingDefaults } from "./permissions";
 import { desktopDataRoot } from "./platform";
 
 const port = Number(process.env.ARGUS_WEB_PORT ?? 18943);
-const version = "0.4.0";
+const version = "0.4.1";
 if (!Number.isInteger(port) || port < 1024 || port > 65535) throw new Error("Invalid ARGUS_WEB_PORT");
 const dataRoot = process.env.ARGUS_WEB_DATA ?? desktopDataRoot();
 mkdirSync(dataRoot, { recursive: true, mode: 0o700 });

@@ -1,6 +1,6 @@
 import { marked } from "marked";
 import DOMPurify from "dompurify";
-import { ArrowUp, ChevronDown, createElement, FolderOpen, LogOut, Menu, Monitor, RefreshCw, Search, Square, SquarePen, X } from "lucide";
+import { ArrowUp, ChevronDown, ChevronRight, createElement, FolderOpen, LogOut, Menu, Monitor, RefreshCw, Search, Square, SquarePen, X } from "lucide";
 
 type Row = Record<string, any>;
 const element = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -23,8 +23,9 @@ const storageKey = "argus-desktop-web:" + (location.pathname === "/" ? "" : loca
 const appBase = new URL("./", location.href);
 let deviceName = "目标设备", gateway: Row | null = null;
 let requestsSignature = "", renderFrame: number | undefined;
-const compactLayout = matchMedia("(max-width: 800px)");
+const compactLayout = matchMedia("(max-width: 800px), (max-width: 920px) and (max-height: 480px)");
 const currentSlot = () => selected || (draftProject ? "draft:" + draftProject : "");
+function resizeInput() { input.style.height = "auto"; input.style.height = `${Math.min(input.scrollHeight, 180)}px`; }
 function stored(key: string): Row | null { try { return JSON.parse(localStorage.getItem(key) ?? "null"); } catch { return null; } }
 function saveDraft() { const slot = currentSlot(); if (slot) localStorage.setItem(storageKey + "draft:" + slot, input.value); }
 function setSidebar(open: boolean) {
@@ -51,6 +52,7 @@ function connection(ready: boolean, text?: string) {
 }
 function controls() {
   input.disabled = !canSend;
+  resizeInput();
   const send = element<HTMLButtonElement>("send");
   send.disabled = busy || !canSend || !input.value.trim();
   send.title = running ? "追加指令" : "发送";
@@ -58,16 +60,36 @@ function controls() {
   element("stop").hidden = !running || !activeTurn;
 }
 function pathLabel(path: string) { return path?.split(/[\\/]/).filter(Boolean).slice(-2).join(" / ") ?? ""; }
+function threadGroup(updatedAt: unknown): string {
+  const value = typeof updatedAt === "number" && updatedAt < 1e12 ? updatedAt * 1000 : updatedAt;
+  const date = new Date(value as string | number);
+  if (Number.isNaN(date.getTime())) return "最近";
+  const today = new Date(); today.setHours(0, 0, 0, 0);
+  const age = today.getTime() - date.getTime();
+  if (age <= 0) return "今天";
+  if (age < 86400000) return "昨天";
+  if (age < 7 * 86400000) return "最近 7 天";
+  return "更早";
+}
 function renderThreads() {
   const query = element<HTMLInputElement>("search").value.toLowerCase();
   const list = element("threads"); list.replaceChildren();
-  for (const thread of threads.filter(thread => `${thread.title} ${thread.cwd}`.toLowerCase().includes(query))) {
+  const matching = threads.filter(thread => `${thread.title} ${thread.cwd}`.toLowerCase().includes(query));
+  let previousGroup = "";
+  for (const thread of matching) {
+    const group = threadGroup(thread.updatedAt);
+    if (group !== previousGroup) {
+      const heading = document.createElement("div"); heading.className = "thread-group-label"; heading.textContent = group;
+      list.append(heading); previousGroup = group;
+    }
     const button = document.createElement("button"); button.className = "thread"; button.classList.toggle("selected", thread.id === selected);
+    button.type = "button"; button.title = [thread.title, thread.cwd].filter(Boolean).join("\n");
     const title = document.createElement("span"); title.textContent = thread.title;
-    const cwd = document.createElement("small"); cwd.textContent = pathLabel(thread.cwd); button.append(title, cwd);
+    button.append(title);
     button.onclick = () => { void select(thread.id); setSidebar(false); };
     list.append(button);
   }
+  if (!matching.length) { const empty = document.createElement("div"); empty.className = "list-empty"; empty.textContent = query ? "没有匹配的会话" : "暂无会话"; list.append(empty); }
   element("more-threads").hidden = !threadCursor;
 }
 async function loadThreads(more = false) {
@@ -81,12 +103,12 @@ async function loadThreads(more = false) {
   for (const thread of result.threads) byId.set(thread.id, thread);
   threads = [...byId.values()]; threadCursor = result.nextCursor; renderThreads();
   const current = threads.find(thread => thread.id === selected);
-  if (current) { element("title").textContent = current.title; element("workspace").textContent = current.cwd; }
+  if (current) { element("title").textContent = current.title; element("workspace").textContent = pathLabel(current.cwd); element("workspace").title = current.cwd ?? ""; }
 }
 async function loadProjects() {
   const result = await api("/api/projects"); projects = result.projects;
   const previous = projectSelect.value || localStorage.getItem(storageKey + "project") || "";
-  projectSelect.replaceChildren(new Option("全部会话", ""), ...projects.map(project => new Option(project.name, project.id)));
+  projectSelect.replaceChildren(new Option("全部项目", ""), ...projects.map(project => new Option(project.name, project.id)));
   if (projects.some(project => project.id === previous)) projectSelect.value = previous;
 }
 function newChat(projectId = projectSelect.value) {
@@ -97,10 +119,12 @@ function newChat(projectId = projectSelect.value) {
   clearTimeout(reconnectTimer);
   running = false; activeTurn = ""; turns = new Map(); liveView = null; nodes.clear(); historyCursor = null; requestsSignature = "";
   element("messages").replaceChildren(); element("requests").hidden = true; element("older").hidden = true;
-  element("title").textContent = "新对话 · " + project.name; element("workspace").textContent = project.roots.join(" · ");
-  element("runtime").textContent = "草稿"; element("empty").hidden = false;
+  element("title").textContent = "新对话"; element("workspace").textContent = project.name;
+  element("workspace").title = project.roots.join(" · ");
+  element("runtime").textContent = "草稿"; element("runtime").classList.remove("active"); element("empty").hidden = false;
   element("model").textContent = "项目默认模型";
-  element("permissions").textContent = "发送默认：完全访问 · 无自动审批";
+  element("permissions").textContent = "完全访问";
+  element("permissions").title = "发送默认：完全访问；审批由原 App 处理";
   element("empty-title").textContent = "在 " + project.name + " 开始工作";
   element("empty-text").textContent = "执行设备：" + deviceName;
   input.value = localStorage.getItem(storageKey + "draft:" + currentSlot()) ?? "";
@@ -109,7 +133,10 @@ function newChat(projectId = projectSelect.value) {
 function renderMessage(message: Row): HTMLElement {
   if (message.type === "activity" || message.type === "reasoning") {
     const details = document.createElement("details"); details.className = "activity";
-    const summary = document.createElement("summary"); summary.textContent = message.title ?? "思考过程";
+    const summary = document.createElement("summary");
+    const icon = createElement(ChevronRight); icon.setAttribute("aria-hidden", "true");
+    const label = document.createElement("span"); label.textContent = message.title ?? "思考过程";
+    summary.append(icon, label);
     const text = document.createElement("pre"); text.textContent = [message.text, message.detail].filter(Boolean).join("\n"); details.append(summary, text); return details;
   }
   const div = document.createElement("div"); div.className = `message ${message.type}`;
@@ -202,9 +229,13 @@ function renderLiveView() {
   running = view.status === "active" || view.turns.some((turn: Row) => turn.status === "inProgress");
   const permissions = running ? view.currentPermissions : view.nextPermissions;
   const current = permissions?.fullAccess ? "完全访问" : permissions?.profile === ":workspace" || permissions?.sandbox === "workspaceWrite" ? "工作区权限" : permissions?.profile === ":read-only" || permissions?.sandbox === "readOnly" ? "只读" : "等待同步";
-  element("permissions").textContent = `${running ? "当前回合" : "当前设置"}：${current} · 发送默认：完全访问`;
+  const differs = running && current !== "完全访问";
+  element("permissions").textContent = differs ? `当前 ${current} · 发送 完全访问` : "完全访问";
+  document.querySelector(".composer-settings")?.classList.toggle("permissions-expanded", differs);
+  element("permissions").title = `${running ? "当前回合" : "当前设置"}：${current}；发送默认：完全访问`;
   activeTurn = view.turns.filter((turn: Row) => turn.status === "inProgress").at(-1)?.id ?? "";
   element("runtime").textContent = running ? deviceName + " 正在执行" : "已同步";
+  element("runtime").classList.toggle("active", running);
   mergeTurns(view.turns); renderRequests(view.requests ?? []); controls();
 }
 function scheduleRender() {
@@ -267,8 +298,9 @@ async function select(id: string) {
   saveDraft();
   const currentGeneration = ++generation; selected = id; draftProject = ""; canSend = false; running = false; activeTurn = ""; historyCursor = null; turns = new Map(); liveView = null; liveRevision = -1; nodes.clear(); requestsSignature = "";
   element("messages").replaceChildren(); element("requests").hidden = true; element("empty").hidden = false; input.value = localStorage.getItem(storageKey + "draft:" + id) ?? "";
+  element("runtime").textContent = "连接中"; element("runtime").classList.remove("active");
   localStorage.setItem(storageKey + "selected", id);
-  const thread = threads.find(thread => thread.id === id); element("title").textContent = thread?.title ?? "设备会话"; element("workspace").textContent = thread?.cwd ?? "";
+  const thread = threads.find(thread => thread.id === id); element("title").textContent = thread?.title ?? "设备会话"; element("workspace").textContent = pathLabel(thread?.cwd ?? ""); element("workspace").title = thread?.cwd ?? "";
   renderThreads(); controls(); notice("正在加载并连接 " + deviceName + " 上的会话…");
   element("empty-title").textContent = "继续 " + deviceName + " 上的工作"; element("empty-text").textContent = "正在读取会话…";
   try {
@@ -324,7 +356,11 @@ element("stop").onclick = () => { void api("/api/interrupt", { threadId: selecte
 element<HTMLInputElement>("search").oninput = renderThreads;
 element("refresh").onclick = () => { void loadProjects().then(() => loadThreads()).catch(error => notice(error.message)); };
 projectSelect.onchange = () => { localStorage.setItem(storageKey + "project", projectSelect.value); void loadThreads().catch(error => notice(error.message)); };
-element("new-chat").onclick = () => { if (projectSelect.value) { newChat(); setSidebar(false); } else newChat(); };
+element("new-chat").onclick = () => {
+  if (!projectSelect.value && projects.length === 1) projectSelect.value = projects[0].id;
+  if (projectSelect.value) { newChat(); setSidebar(false); }
+  else { notice("先选择要使用的项目"); projectSelect.focus(); }
+};
 element("more-threads").onclick = () => { void loadThreads(true).catch(error => notice(error.message)); };
 element("older").onclick = () => { void loadHistory(true).catch(error => notice(error.message)); };
 element("menu").onclick = () => setSidebar(element("sidebar").classList.contains("collapsed"));
@@ -342,17 +378,24 @@ async function start() {
     const session = await api("/api/session"); token = session.token; gateway = session.gateway ?? null;
     deviceName = session.platform === "win32" ? "Windows" : "Mac";
     if (gateway) {
-      const deviceSelect = element<HTMLSelectElement>("device");
-      deviceSelect.replaceChildren(...gateway.devices.map((device: Row) => new Option(device.name, device.id)));
-      deviceSelect.value = gateway.deviceId;
+      const switcher = element("device-switcher"); switcher.replaceChildren();
+      for (const device of gateway.devices) {
+        const button = document.createElement("button"); button.type = "button"; button.className = "device-option";
+        button.classList.toggle("selected", device.id === gateway.deviceId);
+        button.setAttribute("aria-pressed", String(device.id === gateway.deviceId)); button.title = device.name;
+        const icon = createElement(Monitor); icon.setAttribute("aria-hidden", "true");
+        const label = document.createElement("span"); label.textContent = device.name;
+        button.append(icon, label);
+        button.onclick = () => { if (device.id !== gateway!.deviceId) { saveDraft(); location.assign(device.url); } };
+        switcher.append(button);
+      }
       deviceName = gateway.devices.find((device: Row) => device.id === gateway!.deviceId)?.name ?? deviceName;
-      deviceSelect.onchange = () => { saveDraft(); const device = gateway!.devices.find((device: Row) => device.id === deviceSelect.value); if (device) location.assign(device.url); };
       element("device-controls").hidden = false;
+      element("logout").hidden = false;
       element("logout").onclick = () => { saveDraft(); void fetch(gateway!.logoutUrl, { method: "POST", headers: { "X-Argus-Session-Csrf": gateway!.csrf } }).then(response => { if (response.ok) location.assign("/login"); else notice("退出失败，请重试"); }).catch(() => notice("退出失败，请重试")); };
     }
-    element("execution-location").textContent = "执行保留在 " + deviceName;
     element("window-link").hidden = Boolean(gateway) || session.platform !== "darwin";
-    input.placeholder = "向 " + deviceName + " 上的这个会话发送消息";
+    input.placeholder = "发送消息";
     await loadProjects(); await loadThreads();
     const status = await api("/api/status"); desktopReady = status.desktopConnected;
     const previous = localStorage.getItem(storageKey + "selected");

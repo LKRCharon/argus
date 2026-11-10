@@ -14,6 +14,8 @@
 
 从 0.4.0 起，Mac 和 Windows 上的 Codex 可通过 SSH 启动网关侧的协作 MCP，查询另一台设备的项目、委派新任务并读取进度。部署与配置见 [协作说明](docs/collaboration.md)。
 
+0.4.1 收紧控制界面的导航、会话列表与输入区，并调整手机横竖屏布局；网页仍由已认证网关统一提供。
+
 Windows 运行 [Open-Codex-Web.cmd](deploy/windows/Open-Codex-Web.cmd)，打开 `http://127.0.0.1:18943/`。需要 Windows OpenSSH，以及已能免交互登录中转服务器的 SSH 别名 `myten`。可通过 PowerShell 的 `-Relay` 参数换用其他别名。
 
 - 直接选择已有会话继续工作；搜索只搜索已经加载的会话，底部可加载更多。

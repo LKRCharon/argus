@@ -3,34 +3,27 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#f7f7f6">
-  <title>Argus · 设备会话</title>
+  <meta name="theme-color" content="#f6f6f5">
+  <meta name="theme-color" content="#252626" media="(prefers-color-scheme: dark)">
+  <title>Argus</title>
   <link rel="stylesheet" href="./style.css">
 </head>
 <body>
   <aside id="sidebar" class="sidebar" aria-label="设备与会话">
     <div class="sidebar-heading">
-      <div class="brand">Argus</div>
+      <div class="brand"><span class="brand-symbol" aria-hidden="true">A</span><span>Argus</span></div>
       <button id="close-sidebar" class="icon-button mobile-only" type="button" title="关闭会话列表" aria-label="关闭会话列表"><span data-icon="close"></span></button>
     </div>
     <div id="device-controls" class="device-controls" hidden>
-      <label class="field-label" for="device">设备</label>
-      <div class="device-row">
-        <div class="select-field"><span data-icon="monitor"></span><select id="device" aria-label="选择设备"></select><span class="select-chevron" data-icon="chevron"></span></div>
-        <button id="logout" class="icon-button" type="button" title="退出登录" aria-label="退出登录"><span data-icon="logout"></span></button>
-      </div>
+      <div id="device-switcher" class="device-switcher" role="group" aria-label="选择设备"></div>
     </div>
-    <div class="connection" role="status"><span id="dot"></span><span id="connection">正在连接设备</span></div>
-    <div class="section-heading"><span>项目</span><button id="refresh" class="icon-button small" type="button" title="刷新项目和会话" aria-label="刷新项目和会话"><span data-icon="refresh"></span></button></div>
-    <div class="project-actions">
-      <div class="select-field"><span data-icon="folder"></span><select id="project" aria-label="选择项目"><option value="">全部会话</option></select><span class="select-chevron" data-icon="chevron"></span></div>
-      <button id="new-chat" class="icon-button" type="button" title="在所选项目新建对话" aria-label="在所选项目新建对话"><span data-icon="compose"></span></button>
-    </div>
+    <button id="new-chat" class="new-chat" type="button" title="在所选项目新建对话"><span data-icon="compose"></span><span>新对话</span></button>
     <label class="search-field"><span data-icon="search"></span><input id="search" type="search" placeholder="搜索会话" aria-label="搜索会话"></label>
-    <div class="section-heading threads-heading"><span>会话</span></div>
+    <div class="section-heading"><span>项目</span><button id="refresh" class="icon-button small" type="button" title="刷新项目和会话" aria-label="刷新项目和会话"><span data-icon="refresh"></span></button></div>
+    <div class="project-picker"><span data-icon="folder"></span><select id="project" aria-label="选择项目"><option value="">全部项目</option></select><span class="select-chevron" data-icon="chevron"></span></div>
     <nav id="threads" aria-label="设备上的会话"></nav>
     <button id="more-threads" class="quiet more-button" type="button" hidden>更多会话</button>
-    <footer class="sidebar-footer"><span id="execution-location">执行保留在目标设备</span><a id="window-link" href="http://127.0.0.1:18942/" target="_blank" rel="noopener" hidden>原窗口与草稿</a></footer>
+    <footer class="sidebar-footer"><div class="connection" role="status"><span id="dot"></span><span id="connection">正在连接设备</span></div><a id="window-link" href="http://127.0.0.1:18942/" target="_blank" rel="noopener" hidden>原窗口与草稿</a><button id="logout" class="icon-button" type="button" title="退出登录" aria-label="退出登录" hidden><span data-icon="logout"></span></button></footer>
   </aside>
   <button id="sidebar-scrim" class="sidebar-scrim" type="button" aria-label="关闭会话列表" hidden></button>
   <main class="workspace">
@@ -42,13 +35,13 @@
     <div id="notice" class="notice" role="status" hidden></div>
     <section id="conversation" class="conversation" aria-label="聊天记录">
       <button id="older" class="quiet more-button" type="button" hidden>加载更早的消息</button>
-      <div id="empty" class="empty"><strong id="empty-title">继续设备上的工作</strong><p id="empty-text">选择一个会话，或在项目中开始新对话。</p></div>
+      <div id="empty" class="empty"><strong id="empty-title">选择一个会话</strong><p id="empty-text">或在项目中开始新对话</p></div>
       <div id="messages"></div>
     </section>
     <section id="requests" aria-label="等待处理的请求" hidden></section>
     <form id="composer" class="composer">
       <div class="composer-box">
-        <textarea id="input" rows="3" placeholder="向此会话发送消息" aria-label="消息" disabled></textarea>
+        <textarea id="input" rows="2" placeholder="向此会话发送消息" aria-label="消息" disabled></textarea>
         <div class="composer-bar">
           <div class="composer-settings"><span id="model">原 App 的模型</span><span id="permissions">发送默认：完全访问</span></div>
           <div class="composer-actions">
