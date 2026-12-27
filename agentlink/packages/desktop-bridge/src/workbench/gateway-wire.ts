@@ -1,4 +1,5 @@
 import { timingSafeEqual } from "node:crypto";
+import { createScanner, SyntaxKind } from "jsonc-parser";
 import type { Binding, Saved, Tool } from "./schema";
 
 export class Rejection extends Error {
@@ -13,7 +14,7 @@ export function failure(status: number, code: string, wire?: Binding["protocol"]
 }
 
 export function authorized(h: Headers, link: Binding) {
-  const allowed = [h.get("authorization")?.replace(/^Bearer +/i, "")];
+  const allowed = [h.get("authorization")?.match(/^Bearer +(.+)$/i)?.[1]];
   if (link.protocol === "anthropic") allowed.push(h.get("x-api-key") ?? undefined);
   if (link.protocol === "genai") allowed.push(h.get("x-goog-api-key") ?? undefined);
   const secret = Buffer.from(link.token);
@@ -95,12 +96,40 @@ export function prepare(tool: Tool, p: Saved, req: Request, local: URL, path: st
   return { url: base, headers, billable };
 }
 
-export async function modelBody(req: Request, p: Saved) {
-  let body: any;
-  try { body = await req.json(); } catch { throw new Rejection(400, "invalid_json"); }
+export async function modelBody(req: Request, p: Pick<Saved, "protocol" | "model">) {
+  let raw: string, body: unknown;
+  try {
+    raw = new TextDecoder("utf-8", { fatal: true }).decode(await req.arrayBuffer());
+    body = JSON.parse(raw);
+  } catch { throw new Rejection(400, "invalid_json"); }
   if (!body || Array.isArray(body) || typeof body !== "object") throw new Rejection(400, "expected_object");
-  if (p.protocol !== "genai") body.model = p.model;
-  return JSON.stringify(body);
+  // Preserve the original bytes of tool arguments, including 64-bit IDs.
+  // A JSON.parse/stringify round trip would lose integer precision. Only
+  // the top-level routing field may change. Gemini uses a model in the URL.
+  if (p.protocol === "genai") return raw;
+  const model = JSON.stringify(p.model);
+  if (!Object.hasOwn(body, "model")) {
+    const start = raw.indexOf("{") + 1;
+    return raw.slice(0, start) + '"model":' + model + (Object.keys(body).length ? "," : "") + raw.slice(start);
+  }
+  const scanner = createScanner(raw, true);
+  let depth = 0, start = -1, end = -1, previous = SyntaxKind.Unknown;
+  for (;;) {
+    const kind = scanner.scan();
+    if (kind === SyntaxKind.EOF) break;
+    if (kind === SyntaxKind.OpenBraceToken || kind === SyntaxKind.OpenBracketToken) depth++;
+    if (kind === SyntaxKind.CloseBraceToken || kind === SyntaxKind.CloseBracketToken) depth--;
+    if (depth === 1 && kind === SyntaxKind.StringLiteral && previous !== SyntaxKind.ColonToken &&
+      scanner.getTokenValue() === "model") {
+      if (start !== -1 || scanner.scan() !== SyntaxKind.ColonToken || scanner.scan() !== SyntaxKind.StringLiteral)
+        throw new Rejection(400, "invalid_model");
+      start = scanner.getTokenOffset();
+      end = start + scanner.getTokenLength();
+    }
+    previous = kind;
+  }
+  if (start === -1) throw new Rejection(400, "invalid_model");
+  return raw.slice(0, start) + model + raw.slice(end);
 }
 export function outputHeaders(res: Response) {
   const type = res.headers.get("content-type")?.split(";")[0].trim().toLowerCase() ?? "";

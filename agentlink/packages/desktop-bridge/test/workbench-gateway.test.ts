@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { config, roots } from "../src/workbench/formats";
 import { UsageReader } from "../src/workbench/gateway-usage";
+import { modelBody } from "../src/workbench/gateway-wire";
 import { LocalApi } from "../src/workbench/local-api";
 import { scan } from "../src/workbench/providers";
 import { Routing } from "../src/workbench/routing";
@@ -235,6 +236,37 @@ test("opt-in failover checks a healthy standby after three bad requests without 
   reply = site => Response.json({ site, usage });
   expect(await (await post(p)).json()).toEqual({ site: "B", usage });
   expect(snapshot()).toEqual(original);
+});
+
+test("only the root model changes, retaining tool JSON and integers larger than 2^53", async () => {
+  const { p } = prepare();
+  const request = (body: string) => modelBody(new Request(p.url, { method: "POST", body }), p);
+  const raw = '{"id":9007199254740993, "nested":[{"model":"inner"}],"x":"model","mo\\u0064el": "old"}';
+  expect(await request(raw)).toBe(raw.replace('"old"', '"initial"'));
+  expect(await request('{"id":9007199254740993}')).toBe('{"model":"initial","id":9007199254740993}');
+  expect(await request("{}")).toBe('{"model":"initial"}');
+  await expect(request('{"model":"a","model":"b"}')).rejects.toThrow("invalid_model");
+});
+
+test("a client disconnect cancels the upstream stream and releases its live counter", async () => {
+  const { p } = prepare();
+  let cancelled = false;
+  reply = (_, req) => {
+    req.signal.addEventListener("abort", () => { cancelled = true; });
+    return new Response(new ReadableStream({
+      start(writer) { writer.enqueue(Buffer.from("data: {}\n\n")); },
+      cancel() { cancelled = true; },
+    }), { headers: { "Content-Type": "text/event-stream" } });
+  };
+  const abort = new AbortController();
+  const reader = (await post(p, { signal: abort.signal })).body!.getReader();
+  await reader.read();
+  abort.abort();
+  await reader.cancel().catch(() => {});
+  for (let i = 0; i < 100 && (!cancelled || api.status().live.codex.active); i++) await Bun.sleep(10);
+  expect(cancelled).toBeTrue();
+  expect(api.status().live.codex.active).toBe(0);
+  expect(api.status().totals[0].errors).toBe(1);
 });
 
 test("fragmented usage reports are cumulative, never guessed or double-counted", () => {

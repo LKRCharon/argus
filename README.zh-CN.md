@@ -21,7 +21,9 @@
 
 ## 在一个窗口管理四个编程工具
 
-用 **Argus 工作台** 查看 Codex、Claude Code、Antigravity CLI（agy）和 DeepSeek Harness（dsh）的供应商配置。选中工具，预览切换会改哪些文件，确认后自动备份。还可以按工具分发 MCP、Skills 和提示词。
+**切换 API 供应商，编程工具不用重启。** 在 Argus 工作台把 Codex、Claude Code、Antigravity CLI（agy）或 DeepSeek Harness（dsh）接入本机网关，首次重新加载一次配置。之后切换同协议的供应商或模型，下一次请求就会走新上游。正在生成的回复继续由原供应商完成。使用期间请保持 Argus 运行。
+
+支持设置每月请求上限、估算费用、配置备用供应商和回滚。也可以保留直连，按工具分发 MCP、Skills 和提示词。
 
 准备好 [Bun](https://bun.sh) 1.3.14，在本分支仓库根目录运行以下命令。
 
@@ -34,8 +36,9 @@ bun run workbench:demo
 打开终端打印的本机链接。演示在临时目录里运行，使用示例数据库、模拟供应商和设备。
 
 1. 在「供应商」选择「从 CC Switch 导入」，勾选需要的配置。
-2. 在「测速与切换」选择 Codex，批量测速，再将 Studio Relay 设为备用。
-3. 点击「模拟故障」，观察配置切换，再从「备份与回滚」恢复。
+2. 在「API 网关」选择 Codex，接入 OpenAI 并点击「模拟请求」。
+3. 热切换到 Studio Relay，再模拟一次请求。观察本机入口保持不变，右侧的实际模型和请求计数发生变化。
+4. 也可以在「测速与切换」设置备用，点击「模拟故障」，再从「备份与回滚」恢复。
 
 正式使用请退出演示，运行 `bun run workbench`。在 macOS 上，装好 agentlink 依赖后重新构建 Argus，即可从菜单栏打开独立的「API 工作台」窗口。请先看[配置与恢复指南](agentlink/packages/desktop-bridge/docs/workbench.md)，手机没有工作台的密钥管理权限。
 
