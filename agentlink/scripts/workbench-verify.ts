@@ -122,6 +122,12 @@ async function verify(t: Tool) {
     desk.plan(scoped ? { op: "scope-create", tool: t, name: "review", id: providers[0].id } :
       { op: "gateway-bind", tool: t, id: providers[0].id }).run();
     const scope = desk.state().scopes[0]?.id;
+    function switchTo(index: number) {
+      const id = providers[index].id;
+      const plan = desk.plan(scoped ? { op: "scope-switch", scope, id } : { op: "switch", tool: t, id });
+      assert.equal(plan.paths.length, 0);
+      plan.run();
+    }
     const proxy = "http://127.0.0.1:1", local = "127.0.0.1,localhost";
     const child = Bun.spawn([executable, ...args], {
       cwd, stdin: "pipe", stdout: "pipe", stderr: "ignore",
@@ -149,9 +155,7 @@ async function verify(t: Tool) {
         // prompts or dispatch a command to the host.
         assert(round === 1 && v.params.threadId === session && v.params.tool === "argus_fixture" &&
           v.params.callId === "toolu_fixture" && v.params.arguments?.n === 7 && received.has("B"));
-        const change = desk.plan({ op: "switch", tool: t, id: providers[++round].id });
-        assert.equal(change.paths.length, 0);
-        change.run();
+        switchTo(++round);
         send({ jsonrpc: "2.0", id: v.id, result: {
           success: true, contentItems: [{ type: "inputText", text: "fixture-result-7" }],
         } });
@@ -181,10 +185,7 @@ async function verify(t: Tool) {
       assert(session && answered && received.has(name),
         t + " missing " + providers[round].protocol + " fixture reply on turn " + (round + 1));
       if (++round === route.length) return;
-      const plan = desk.plan(scoped ? { op: "scope-switch", scope, id: providers[round].id } :
-        { op: "switch", tool: t, id: providers[round].id });
-      assert.equal(plan.paths.length, 0);
-      plan.run();
+      switchTo(round);
       answered = false;
       prompt();
     }

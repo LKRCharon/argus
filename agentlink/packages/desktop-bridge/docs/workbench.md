@@ -127,6 +127,7 @@ Use **费率与上限** to set USD per million input and output tokens per provi
 bun test packages/desktop-bridge/test/workbench-translation.test.ts
 bun run workbench:verify --cross codex claude agy dsh
 bun run workbench:verify --tool-turn
+bun run workbench:verify --scoped --tool-turn
 ```
 
 最后一项让模拟 Messages 上游分段返回一个专用测试函数的参数。Codex 请求调用时，脚本把路由切到 Chat Completions，再发回固定测试结果。新上游核对调用 ID、参数和结果后才返回回复。该测试不会执行 shell 命令或批准任何权限请求。

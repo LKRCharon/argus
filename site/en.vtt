@@ -1,0 +1,37 @@
+WEBVTT
+
+00:00.000 --> 00:05.000
+One local gateway routes requests from four coding tools.
+
+00:05.000 --> 00:11.500
+Open two Codex sessions. Route review to OpenAI and build to Claude.
+
+00:11.500 --> 00:15.000
+In review, choose a new provider.
+
+00:15.000 --> 00:20.900
+Confirm the change to DeepSeek. The build session stays on Claude.
+
+00:20.900 --> 00:28.000
+Simulate the next request. Codex still uses Responses. DeepSeek receives Chat Completions.
+
+00:28.000 --> 00:33.450
+Run a simulated check for text, streaming, recall and a tool round trip.
+
+00:33.450 --> 00:38.000
+Inspect the five sample results. Live checks can cost money.
+
+00:38.000 --> 00:41.600
+Compare estimated spend for review and build.
+
+00:41.600 --> 00:45.000
+Set a daily and a monthly budget in USD.
+
+00:45.000 --> 00:49.500
+The gateway reserves an amount before forwarding. Final charges can be higher.
+
+00:49.500 --> 00:55.000
+Undo the switch in history. Only review returns to OpenAI.
+
+00:55.000 --> 01:00.000
+Try Workbench Preview 1 offline. No API key required.

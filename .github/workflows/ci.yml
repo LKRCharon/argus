@@ -139,6 +139,30 @@ jobs:
       - name: Build agentlink app
         run: bun run build:app
 
+      - name: Build the product page and offline copy
+        if: matrix.os == 'ubuntu-latest'
+        run: |
+          bun node_modules/typescript/bin/tsc --noEmit --strict --skipLibCheck --target esnext --module esnext --moduleResolution bundler --lib esnext,dom,dom.iterable --types bun-types ../site/*.ts
+          bun --no-env-file ../site/build.ts
+
+      - name: Archive the product page
+        if: matrix.os == 'ubuntu-latest' && github.ref == 'refs/heads/agent/workbench-launch'
+        uses: actions/upload-artifact@v4
+        with:
+          name: Argus-Website
+          path: build/site/
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Archive the self-contained preview
+        if: matrix.os == 'ubuntu-latest' && github.ref == 'refs/heads/agent/workbench-launch'
+        uses: actions/upload-artifact@v4
+        with:
+          name: Argus-Product-Preview
+          path: build/Argus-Product-Preview.html
+          if-no-files-found: error
+          retention-days: 30
+
       - name: Build and verify standalone Workbench preview
         if: github.ref == 'refs/heads/agent/argus-public-preview-1'
         run: bun run preview:build
