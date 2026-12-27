@@ -132,7 +132,20 @@ function chooseBackup() {
   if (!backups.length) throw Error("需要添加另一份同协议配置，才能启用自动切换。");
   dialog("设置备用供应商", `<div class="notice">${i(ShieldCheck)}${names[tool]} · 当前使用 ${h(primary.name)}</div>` +
     field("备用配置", `<select required name="backup">${backups.map(p => option(p.id, [p.name, p.model, p.host].join(" · "))).join("")}</select>`) +
-    "<p>只在本次工作台服务运行期间生效。关闭原生窗口或退出终端服务后停止。</p>", "预览规则", "watch");
+    "<p>仅在本次服务运行期间生效。已接入网关时，关闭窗口仍会继续监测。退出 Argus 或终端服务后停止。</p>", "预览规则", "watch");
+}
+function pricing(id: string) {
+  const p = state.providers.find(v => v.id === id);
+  if (!p) throw Error("请先刷新配置。");
+  const rates = state.rates[id];
+  const price = (name: "input" | "output") => input(name, "留空不估算", String(rates?.[name] ?? ""),
+    'type="number" min="0" max="1000000" step="any"');
+  dialog("费率与上限", `<p>${h(p.name)} · ${h(p.model)} · ${h(p.host)}</p>` + input("id", "", id, 'type="hidden"') +
+    field("输入单价 · 美元 / 百万 Token", price("input")) +
+    field("输出单价 · 美元 / 百万 Token", price("output")) +
+    field("每月生成请求上限", input("requests", "留空不限次数", String(rates?.requests ?? ""),
+      'type="number" min="1" max="1000000000" step="1"')) +
+    "<p>所有接入工具共享此配置的上限。每月按 UTC 重置，已转发的失败请求也计次。新单价只影响后续请求。</p>", "预览", "pricing");
 }
 async function preview(action: unknown) {
   const p = await api<Preview>("plan", { action, revision: state.revision });
@@ -160,6 +173,11 @@ async function submit(form: HTMLFormElement) {
     if (result.workspace || result.id) dialog("操作回执", `<p>${h(result.message)}</p>
       <code>${h(result.workspace ?? result.id)}</code><small>${h(result.handoffKey)}</small>`);
     else tell(result.message);
+  } else if (op === "pricing") {
+    const number = (key: string) => value(key) ? Number(value(key)) : null;
+    const rates = { input: number("input"), output: number("output"), requests: number("requests") };
+    if ((rates.input === null) !== (rates.output === null)) throw Error("请同时填写输入和输出单价，或同时留空。");
+    await preview({ op, id: value("id"), rates });
   } else if (op === "measure") {
     await preview({ op, ids: data.getAll("ids") });
   } else if (op === "watch") {
@@ -211,13 +229,14 @@ async function click(act: string, id: string) {
       const r = await api<Resource>("edit", { id: page + "/" + id });
       return act === "remove" ? preview({ op: "sync", resource: r, remove: true }) : resource(r);
     }
-    case "switch": return preview({ op: act, tool, id });
-    case "scan": return preview({ op: act, tool });
+    case "gateway-bind": case "switch": return preview({ op: act, tool, id });
+    case "gateway-unbind": case "scan": return preview({ op: act, tool });
+    case "pricing": return pricing(id);
     case "migrate": return preview({ op: act });
     case "measure": return preview({ op: act, ids: [id] });
     case "measure-all": return measureAll();
     case "watch": return chooseBackup();
-    case "outage": case "stop-watch": {
+    case "gateway-demo": case "outage": case "stop-watch": {
       const result = await api<Result>(act, { tool });
       await refresh();
       return tell(result.message);
@@ -248,15 +267,22 @@ app.addEventListener("input", e => {
 });
 window.setInterval(() => { if (page === "fleet" && !document.hidden && !panel.open) void fleetStatus(); }, 30000);
 window.setInterval(() => {
-  if (busy || !state?.policies.some(w => w.status === "watching") || document.hidden || panel.open) return;
+  if (busy || !state || (page !== "gateway" && !state.policies.some(w => w.status === "watching")) || document.hidden || panel.open) return;
   if (page === "providers" && document.activeElement?.id === "query") return;
   void work(async () => {
     const next = await api<State>("state");
-    if (JSON.stringify(state.policies) === JSON.stringify(next.policies)) return;
+    const samePolicies = JSON.stringify(state.policies) === JSON.stringify(next.policies);
+    if (samePolicies && (page !== "gateway" || (next.revision === state.revision &&
+      JSON.stringify(next.gateway) === JSON.stringify(state.gateway) && JSON.stringify(next.active) === JSON.stringify(state.active)))) return;
+    const scroll = document.querySelector("main")?.scrollTop ?? 0;
+    const focus = document.activeElement instanceof HTMLButtonElement ? document.activeElement.dataset : null;
     state = next;
     draw();
+    if (focus) Array.from(app.querySelectorAll("button")).find(b => b.dataset.act === focus.act && b.dataset.id === focus.id)?.focus({ preventScroll: true });
+    const main = document.querySelector("main");
+    if (main) main.scrollTop = scroll;
     const changed = next.policies.find(w => w.status !== "watching");
-    if (changed) tell(changed.detail);
+    if (!samePolicies && changed) tell(changed.detail);
   });
 }, 10000);
 void work(refresh);

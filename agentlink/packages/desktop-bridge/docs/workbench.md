@@ -1,6 +1,7 @@
 # Argus Workbench
 
-The workstation runs separately from the phone, gateway and read-only ChatGPT MCP.
+The workbench and its optional local inference gateway run separately from
+the phone, remote desktop gateway and read-only ChatGPT MCP.
 Run `bun install --frozen-lockfile` in `agentlink/`, then choose `bun run workbench:demo`
 for a disposable home with synthetic devices or `bun run workbench` for real settings.
 Open the full URL from your terminal on the same computer. Keep the URL private, close
@@ -9,8 +10,8 @@ The demo never contacts providers or starts coding agents.
 
 On macOS, install the Bun dependencies **before** building Argus. The app
 then bundles the UI and server, with Bun required at runtime. Select **API
-Workbench** in the menu bar. The private window owns its service and checks.
-Closing it stops both. The CLI also supports `argus workbench --demo` and
+Workbench** in the menu bar. Closing the window keeps the service available
+while a client is attached. Quit Argus to stop it. The CLI also supports `argus workbench --demo` and
 `argus workbench --check`. A minimal keep-awake build can omit the bundle.
 
 The **CC Switch** button previews compatible API profiles from a read-only
@@ -20,6 +21,14 @@ review the exact request destinations and file changes. Opt-in lasts only for
 this service session. Three consecutive transient failures plus a healthy
 standby trigger a single backed-up configuration change. Existing requests
 are never forwarded or replayed.
+
+Under **API 网关**, select a tool and attach a trusted provider. Reload its
+settings once, then use **热切换** to direct the next request to another
+profile on the same protocol. HTTP and SSE are supported. Open streams keep
+their original destination. A client may send conversation history to the
+next provider. Use a fresh conversation if its server-side IDs or reasoning
+state are incompatible. **恢复直连** puts the current upstream key back in the
+native client configuration and requires another reload.
 
 ## 配置与恢复
 
@@ -36,7 +45,33 @@ ARGUS_SIGN_ID=- ./scripts/build.sh
 open ./build/Argus.app
 ```
 
-菜单栏选择「API 工作台」打开独立窗口。Argus 从已有的 AgentlinkBunPath 配置、`~/.bun/bin/bun` 或常用 Homebrew 路径查找 Bun。窗口关闭、App 退出或宿主管道断开后，服务和自动监测会停止。最小化窗口可继续监测。浏览器版由终端托管，关闭标签页不停止它，请用 Ctrl+C 退出。
+菜单栏选择「API 工作台」打开独立窗口。Argus 从已有的 AgentlinkBunPath 配置、`~/.bun/bin/bun` 或常用 Homebrew 路径查找 Bun。已有工具接入网关时，关闭窗口会隐藏工作台并保留服务与监测，下次启动 App 时尝试恢复本机网关。未接入且没有在途请求时，关闭窗口会停止服务。退出 App 或宿主管道断开会停止服务。浏览器版由终端托管，关闭标签页不停止它，请用 Ctrl+C 退出。
+
+### API 网关与热切换
+
+1. 在「供应商」导入两份同协议配置。在「API 网关」选择工具和第一份配置，点击「接入」，核对上游、模型及原生文件后确认。
+2. 首次让客户端重新加载配置，必要时重启一次。DSH 选择 `argus` 下的模型。发一个小请求，确认网关计数增加。如果计数未动，检查项目配置、启动参数、环境变量及所用的 DSH profile。
+3. 点击第二份配置的「热切换」。客户端入口、专用令牌和本地模型名保持原样。下一次请求使用新上游的地址、密钥和模型。工作台右侧显示实际目标。回滚这一操作也只改变路由。
+4. 使用期间保持 Argus 或工作台终端运行。退出前希望继续直连时，点击「恢复直连」并重新加载工具。该操作把当前上游的真实密钥写入原生文件。要找回接入前的文件，请逆序回滚到接入操作以前。
+
+| 工具 | 首次接入写入的本机路径 | 可在同一协议内切换的请求 |
+| --- | --- | --- |
+| Codex | `/codex/v1` | Responses，包括 compact 和 input_tokens，禁用 WebSocket |
+| Claude Code | `/claude` | Anthropic Messages、count_tokens |
+| agy | `/agy` | Gemini generateContent、streamGenerateContent、countTokens 或 Chat Completions |
+| dsh | `/dsh/v1` 或 Messages 使用的 `/dsh` | Chat Completions、Responses 或 Messages |
+
+网关使用独立的 `127.0.0.1` 端口，接入后持久化。端口被占用时不会自动改写工具地址，请先检查已有工作台实例。只运行一个工作台。每个工具有独立的本机令牌，它能消耗对应供应商的额度，请保护工具配置。控制台令牌与工具令牌互不通用。不要公开监听端口。仅接受指定 HTTP 路径和未压缩的 JSON 请求体，最大 32 MiB。流式返回使用 SSE，上游连续 180 秒无数据将中止。不会跟随重定向。
+
+每次请求开始时固定上游。切换不会打断旧流，也不会把旧请求重放到新供应商。后续请求可能包含历史对话、代码或工具结果，切换前请确认接收方。所有走同一工具入口的生成请求都映射到当前选中的模型，包括工具的辅助调用。服务端会话 ID、缓存、签名推理内容和工具能力可能无法跨供应商复用，遇到不兼容时请新建对话。要更换协议，请先恢复直连再重新接入。OAuth 登录、任意文件接口、双向 WebSocket 和跨协议翻译不在支持范围内。
+
+「费率与上限」按供应商配置汇总本机四个工具的流量。每个 UTC 自然月按生成请求次数限额，在转发前占用一次，失败和中断也计次。达到上限后本机返回 HTTP 429，不触发自动切换。模型目录和计数接口不计次。它不会读取供应商余额或合并跨设备费用。输入输出单价按每百万 Token 美元填写，只影响之后的请求。仅当响应中能解析出完整用量且已配置单价时计入估算。缓存、推理、阶梯价格和未报告用量可能造成差异。`~/.agentlink/workbench/gateway-usage.sqlite` 只保存按月、工具与配置 ID 汇总的数据，不保存正文和密钥。回滚不会清空已用次数。
+
+### 复验热切换
+
+在 `agentlink` 目录运行 `bun test packages/desktop-bridge/test/workbench-gateway.test.ts`。该套件只启动本机测试服务器，覆盖同一 TCP 连接换上游、跨切换的 SSE、回滚、并发限额与失败处理。
+
+如要验证实际安装的客户端，在 PATH 准备好所需的 CLI 后，运行 `bun run workbench:verify codex claude agy dsh`，也可只传其中一个。此命令不安装软件。它依次启动所选 CLI，用临时用户目录、空工作区、测试令牌和两个模拟上游，在同一进程的同一对话中检查两次回复。Codex 用 app-server，Claude Code 和 agy 用流式 JSON，DSH 用 ACP。每个 CLI 限时 45 秒。此项检查依赖本机 CLI 版本和运行环境，不验证真实供应商服务、账单或登录态。
 
 ### 从 CC Switch 导入
 
@@ -57,14 +92,15 @@ open ./build/Argus.app
 在「测速与切换」选择已关联的工具，再指定一个同协议备用配置。逐一核对两端地址、模型、原生文件和潜在费用，确认后立即检查一次，之后每轮结束约 60 秒再检查。自动监测不会跨服务重启保留。
 
 - 主用连续 3 次超时、连接失败、HTTP 429 或 5xx，并且备用在同轮返回了目标模型，才按预览自动备份并写入一次。单次超时为 6.5 秒。鉴权失败、重定向、格式不支持、模型未列出都不计为可切换的故障。
-- 备用目录未列出目标模型时保留主用。未遍历分页，列表不全时也不会冒险切换。网络恢复后不会自动切回。原工具可能需要重启，DSH 可能需要重新选中模型。当前请求和已有对话不会被转发。
+- 已接入网关时，连续 3 次生成请求出现上游 429、5xx 或连接故障也会触发备用检查。备用健康时只调整以后请求的路由，不重试原请求。直连模式会改写原生文件，可能需要重启或在 DSH 重新选择模型。
+- 备用目录未列出目标模型时保留主用。未遍历分页，列表不全时也不会切换。网络恢复后不会自动切回。
 - 可随时停止监测。工作台配置版本或主用供应商改变后规则会暂停。提交时如果原生内容偏离预览，工作台拒绝覆盖。一次切换后监测结束，可在历史中回滚。需要继续监测时重新启用。
 - 只在 `bun run workbench:demo` 的隔离环境提供「模拟故障」，可立即演练三次 503 和完整回滚，不调用供应商。
 
 ### 供应商
 
 1. 选择工具，点击「读取配置」导入已写入原生文件的直接 API 凭据。也可用「添加供应商」手动录入或粘贴下面格式的 JSON 数组。工作台不会为导入而读取 OAuth 登录、执行密钥助手、展开外部环境变量或请求供应商。导入不切换配置。
-2. 点「切换」检查文件清单、模型和地址。只接受 HTTPS 和回环 HTTP 地址。请勿把密钥放进名称、模型或 URL。确认后，工具原生配置可能包含明文密钥。写入后重新启动工具，并在原工具内检查实际路由。工作台识别的是文件内容，项目、进程环境和启动参数仍能覆盖它。
+2. 在直连模式点「切换」检查文件清单、模型和地址。只接受 HTTPS 和回环 HTTP 地址。请勿把密钥放进名称、模型或 URL。确认后，工具原生配置可能包含明文密钥。写入后重新启动工具，并在原工具内检查实际路由。工作台识别的是文件内容，项目、进程环境和启动参数仍能覆盖它。
 3. 若要轮换密钥，可导入新配置、切换后再移除旧配置。移除工作台记录不会撤销供应商密钥，也不会清空已有备份。需要撤销时请在供应商端操作。
 
 ```json

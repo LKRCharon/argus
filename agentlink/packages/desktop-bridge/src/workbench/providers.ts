@@ -1,5 +1,5 @@
 import { join } from "node:path";
-import { check, compatible, provider, type Profile, type Saved, type Tool } from "./schema";
+import { check, compatible, provider, type Binding, type Profile, type Saved, type Tool } from "./schema";
 import { config, dshPaths, json, object, patchRows, setJson, setToml, toml, yaml, type Roots } from "./formats";
 import { Edits } from "./storage";
 
@@ -46,7 +46,13 @@ function setDsh(r: Roots, e: Edits, p: Saved) {
   e.set(credentials(r), creds.toString());
 }
 
-export function switchProvider(r: Roots, e: Edits, t: Tool, p: Saved) {
+export function gatewayProfile(t: Tool, port: number, b: Binding): Saved {
+  const version = t === "codex" || (t === "dsh" && b.protocol !== "anthropic") ? "/v1" : "";
+  return { id: b.profile, name: "Argus Local", model: b.model, key: b.token, protocol: b.protocol,
+    url: "http://127.0.0.1:" + port + "/" + t + version, auth: "apiKey" };
+}
+
+export function switchProvider(r: Roots, e: Edits, t: Tool, p: Saved, local = false) {
   check((compatible[p.protocol] as Tool[]).includes(t), "协议与工具不兼容。");
   if (t === "dsh") return setDsh(r, e, p);
   const path = config(r, t);
@@ -59,6 +65,7 @@ export function switchProvider(r: Roots, e: Edits, t: Tool, p: Saved) {
       "Codex 已有同名供应商，未覆盖。");
     setToml(e, path, "model_providers", id, {
       name: "Argus / " + p.name, base_url: p.url, wire_api: "responses", experimental_bearer_token: p.key,
+      ...(local ? { supports_websockets: false } : {}),
     }, { model: p.model, model_provider: id });
   } else if (t === "claude") {
     const env = object(json(e.get(path)).env ?? {});

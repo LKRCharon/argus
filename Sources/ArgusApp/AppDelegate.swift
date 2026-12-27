@@ -276,6 +276,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         self.agentlinkBridge = syncBridge
         DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
             syncBridge.startIfPreviouslyRunning()
+            WorkbenchWindow.shared.resumeIfEnabled()
         }
 
         // Layout debugging: `Argus --open-settings <index>` opens the settings

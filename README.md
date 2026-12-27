@@ -21,10 +21,13 @@ or check in from a paired device. These features work independently.
 
 ## Switch API providers and share tools
 
-Use **Argus Workbench** to inspect the configured provider for Codex,
-Claude Code, Antigravity CLI (agy) and DeepSeek Harness (dsh). Preview a
-switch, confirm the files it will touch, then roll it back from history.
-You can also distribute MCP servers, skills and instructions per client.
+Keep Codex, Claude Code, Antigravity CLI (agy) and DeepSeek Harness (dsh)
+open while switching API providers. In **Argus Workbench**, attach a tool to
+the loopback gateway and reload its settings once. Pick a new provider or
+model on the same protocol. The next request goes there, even on a reused
+connection. An answer already streaming finishes on its original provider.
+Keep Argus running. You can also use direct configuration, undo a change
+from history or distribute MCP servers, skills and instructions per client.
 
 Try it from this checkout with [Bun](https://bun.sh) 1.3.14.
 
@@ -36,8 +39,9 @@ bun run workbench:demo
 
 Open the private loopback URL printed in your terminal. The demo uses a
 temporary home and simulated providers and devices. Try importing selected
-profiles from its sample CC Switch database, set a standby for Codex, then
-simulate an outage and roll back the change.
+profiles from the sample CC Switch database. In **API 网关**, attach Codex,
+simulate a request, switch to Studio Relay and repeat. You can also set
+monthly request limits, estimate costs and try a standby under **测速与切换**.
 
 For real settings, stop the demo and run `bun run workbench`. On macOS,
 build Argus after installing the agentlink dependencies to get a dedicated

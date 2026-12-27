@@ -27,6 +27,15 @@ export const provider = z.object({
 export type Profile = z.infer<typeof provider>;
 export type Saved = Profile & { id: string };
 
+export type Binding = { profile: string; protocol: Profile["protocol"]; model: string; token: string };
+export type GatewaySettings = { port: number; links: Partial<Record<Tool, Binding>> };
+export const pricing = z.object({
+  input: z.number().finite().min(0).max(1_000_000).nullable(),
+  output: z.number().finite().min(0).max(1_000_000).nullable(),
+  requests: z.number().int().min(1).max(1_000_000_000).nullable(),
+}).strict().refine(p => (p.input === null) === (p.output === null));
+export type Pricing = z.infer<typeof pricing>;
+
 const slug = z.string().regex(/^[a-z][a-z0-9_-]{0,47}$/)
   .refine(s => !/^(?:con|prn|aux|nul|com\d|lpt\d|constructor|prototype)$/.test(s));
 const body = z.string().min(1).max(64_000).refine(s => !!s.trim() && !s.includes("\0") && !s.includes("<!-- argus:"));
@@ -47,6 +56,9 @@ export const resource = z.discriminatedUnion("kind", [
 ]);
 export type Resource = z.infer<typeof resource>;
 export const action = z.discriminatedUnion("op", [
+  z.object({ op: z.literal("gateway-bind"), tool, id: z.string().uuid() }).strict(),
+  z.object({ op: z.literal("gateway-unbind"), tool }).strict(),
+  z.object({ op: z.literal("pricing"), id: z.string().uuid(), rates: pricing }).strict(),
   z.object({ op: z.literal("migrate") }).strict(),
   z.object({ op: z.literal("import"), profiles: z.array(provider).min(1).max(32) }).strict(),
   z.object({ op: z.literal("scan"), tool }).strict(),

@@ -1,7 +1,7 @@
 import AppKit
 import WebKit
 
-/// One local service per window. The launch URL stays in a private pipe and
+/// One local service per app. The launch URL stays in a private pipe and
 /// ephemeral web view. It never goes to a shell, the clipboard or a log.
 @MainActor
 final class WorkbenchWindow: NSObject, NSWindowDelegate, WKNavigationDelegate {
@@ -11,10 +11,22 @@ final class WorkbenchWindow: NSObject, NSWindowDelegate, WKNavigationDelegate {
     private var input: Pipe?
     private var handshake = Data()
     private var port: Int?
+    private let resumeKey = "ArgusWorkbenchGateway"
+    private var serving = false
+    private var background = false
     private var window: NSWindow?
     private var webView: WKWebView?
 
-    func open() {
+    func resumeIfEnabled() {
+        if window == nil && UserDefaults.standard.bool(forKey: resumeKey) {
+            start(hidden: true)
+        }
+    }
+
+    func open() { start(hidden: false) }
+
+    private func start(hidden: Bool) {
+        background = hidden
         if let window {
             window.makeKeyAndOrderFront(nil)
             NSApp.activate(ignoringOtherApps: true)
@@ -61,8 +73,10 @@ final class WorkbenchWindow: NSObject, NSWindowDelegate, WKNavigationDelegate {
             }
         }
         do { try process.run() } catch { showFailure(); return }
-        panel.makeKeyAndOrderFront(nil)
-        NSApp.activate(ignoringOtherApps: true)
+        if !hidden {
+            panel.makeKeyAndOrderFront(nil)
+            NSApp.activate(ignoringOtherApps: true)
+        }
         DispatchQueue.main.asyncAfter(deadline: .now() + 15) { [weak self, weak process] in
             guard let self, let process, process === self.child, self.port == nil else { return }
             self.showFailure()
@@ -70,12 +84,22 @@ final class WorkbenchWindow: NSObject, NSWindowDelegate, WKNavigationDelegate {
     }
 
     private func receive(_ bytes: Data) {
-        guard port == nil else { return }
         handshake.append(bytes)
-        guard handshake.count < 512 else { showFailure(); return }
-        guard let newline = handshake.firstIndex(of: 10) else { return }
-        let line = String(decoding: handshake[..<newline], as: UTF8.self)
-        handshake.removeAll()
+        while let newline = handshake.firstIndex(of: 10) {
+            let line = String(decoding: handshake[..<newline], as: UTF8.self)
+            handshake.removeSubrange(...newline)
+            if port == nil {
+                ready(line)
+            } else if line == "GATEWAY ON" || line == "GATEWAY OFF" {
+                serving = line == "GATEWAY ON"
+                UserDefaults.standard.set(serving, forKey: resumeKey)
+                if !serving && background { shutdown(); return }
+            }
+        }
+        if handshake.count >= 512 { showFailure() }
+    }
+
+    private func ready(_ line: String) {
         guard line.range(of: #"^http://127\.0\.0\.1:[0-9]{1,5}/#[0-9a-f]{64}$"#,
                          options: .regularExpression) != nil,
               let url = URL(string: line), let number = url.port, (1...65535).contains(number) else {
@@ -108,6 +132,13 @@ final class WorkbenchWindow: NSObject, NSWindowDelegate, WKNavigationDelegate {
         if webView === self.webView { showFailure() }
     }
 
+    func windowShouldClose(_ sender: NSWindow) -> Bool {
+        guard sender === window, serving else { return true }
+        background = true
+        sender.orderOut(nil)
+        return false
+    }
+
     func windowWillClose(_ notification: Notification) {
         if let sender = notification.object as? NSWindow, sender === window { shutdown() }
     }
@@ -122,6 +153,7 @@ final class WorkbenchWindow: NSObject, NSWindowDelegate, WKNavigationDelegate {
         input = nil
         output = nil
         port = nil
+        serving = false
         handshake.removeAll()
         webView?.navigationDelegate = nil
         webView?.stopLoading()
@@ -133,6 +165,7 @@ final class WorkbenchWindow: NSObject, NSWindowDelegate, WKNavigationDelegate {
 
     private func showFailure() {
         shutdown()
+        guard !background else { return }
         let alert = NSAlert()
         alert.messageText = NSL("workbench.failed", "Could not open the workbench")
         alert.informativeText = NSL("workbench.help", "Check Bun and local settings. For a source build, run bun install --frozen-lockfile in agentlink, then rebuild Argus.")

@@ -1,0 +1,184 @@
+import { check, Notice, tools, type Binding, type Pricing, type Saved, type Tool } from "./schema";
+import { type State } from "./storage";
+import { authorized, failure, models, modelBody, outputHeaders, prepare, Rejection } from "./gateway-wire";
+import { Meter, UsageReader } from "./gateway-usage";
+import type { Workbench } from "./workbench";
+
+type Target = { link: Binding; provider: Saved; rates?: Pricing };
+type Inference = (url: URL, init: RequestInit, profile: Saved) => Promise<Response>;
+type Options = {
+  invoke?: Inference;
+  activity?: (enabled: boolean) => void;
+  result?: (tool: Tool, profile: string, status: number) => void;
+};
+export type Live = { active: number; requests: number; status?: number; last?: number; ms?: number };
+const newLive = (): Live => ({ active: 0, requests: 0 });
+
+// Separate origin from the workbench. A client token has no admin access,
+// no URL selection rights, and cannot be used by any other tool.
+export class LocalApi {
+  private targets = new Map<Tool, Target>();
+  private readonly live = { codex: newLive(), claude: newLive(), agy: newLive(), dsh: newLive() };
+  private readonly meter: Meter;
+  private readonly listener: Bun.Server<undefined>;
+  private readonly unsubscribe: () => boolean;
+  private readonly running = new Set<AbortController>();
+  private stopping = false;
+  private enabled = false;
+
+  constructor(private readonly desk: Workbench, private readonly options: Options = {}) {
+    const { state } = desk.vault.load();
+    check(!state.pending && !desk.gatewayPort, "网关已经运行或需要先恢复配置。");
+    this.meter = new Meter(desk.vault.dir);
+    try {
+      this.listener = Bun.serve({
+        hostname: "127.0.0.1", port: state.gateway?.port ?? 0, development: false, reusePort: false,
+        maxRequestBodySize: 32 * 1024 * 1024, idleTimeout: 120,
+        fetch: (req, server) => this.handle(req, server),
+        error: () => failure(500, "gateway_error"),
+      });
+    } catch {
+      this.meter.close();
+      throw new Notice("无法监听本机网关端口，请检查其他工作台实例或端口占用。已保留原地址。");
+    }
+    desk.gatewayPort = this.listener.port;
+    this.publish(state);
+    this.unsubscribe = desk.vault.observe(next => this.publish(next));
+  }
+
+  private publish(state: State) {
+    const next = new Map<Tool, Target>();
+    for (const t of tools) {
+      const b = state.gateway?.links[t];
+      const p = state.profiles.find(p => p.id === b?.profile);
+      if (!b || !p || p.protocol !== b.protocol || state.gateway?.port !== this.listener.port) continue;
+      next.set(t, { link: { ...b }, provider: { ...p }, rates: state.rates?.[p.id] });
+    }
+    this.targets = next;
+    this.notify();
+  }
+  private notify() {
+    const enabled = this.targets.size > 0 || this.running.size > 0;
+    if (enabled === this.enabled) return;
+    this.enabled = enabled;
+    this.options.activity?.(enabled);
+  }
+  status() {
+    return { port: this.listener.port, live: this.live, ...this.meter.report() };
+  }
+
+  private async handle(req: Request, server: Bun.Server<undefined>) {
+    const h = req.headers;
+    if (this.stopping || h.get("host") !== "127.0.0.1:" + server.port ||
+      ["origin", "upgrade", "sec-fetch-site"].some(k => h.has(k)) ||
+      [...h.keys()].some(k => /^(forwarded|x-forwarded-|x-real-ip|tailscale-)/.test(k)))
+      return failure(403, "local_clients_only");
+    const local = new URL(req.url);
+    const match = /^\/(codex|claude|agy|dsh)(\/.+)$/.exec(local.pathname);
+    if (!match) return failure(404, "unknown_route");
+    const tool = match[1] as Tool;
+    // Snapshot before the first await. Publishing a later route never
+    // changes the headers, model, cost or destination of this request.
+    const target = this.targets.get(tool);
+    if (!target || !authorized(h, target.link)) return failure(401, "invalid_client_key");
+    const { provider, link, rates } = target;
+    const live = this.live[tool];
+    const start = Date.now();
+    const control = new AbortController();
+    let completed = false;
+    let ticket: ReturnType<Meter["take"]> = null;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const abort = () => control.abort();
+    const usageEnd = (status: number, usage?: UsageReader) => {
+      if (completed) return;
+      completed = true;
+      clearTimeout(timer);
+      req.signal.removeEventListener("abort", abort);
+      if (this.running.delete(control)) {
+        live.active--;
+        live.status = status;
+        live.last = Date.now();
+        live.ms = live.last - start;
+        this.notify();
+      }
+      if (!this.stopping && ticket) {
+        const tally = usage?.finish();
+        ticket(status < 400 && !usage?.failed, tally);
+        if (status !== 499) this.options.result?.(tool, provider.id, status);
+      }
+    };
+    try {
+      if (req.method === "GET") return models(link, match[2]);
+      if (req.method !== "POST") throw new Rejection(405, "method_not_allowed");
+      const upstream = prepare(tool, provider, req, local, match[2]);
+      const body = await modelBody(req, provider);
+      if (req.signal.aborted || this.stopping) throw new Rejection(499, "client_closed");
+      if (upstream.billable) {
+        ticket = this.meter.take(tool, provider.id, rates);
+        if (!ticket) throw new Rejection(429, "argus_monthly_request_limit");
+      }
+      this.running.add(control);
+      live.requests++;
+      live.active++;
+      server.timeout(req, 0);
+      req.signal.addEventListener("abort", abort, { once: true });
+      const resetDeadline = () => {
+        clearTimeout(timer);
+        timer = setTimeout(abort, 180_000);
+      };
+      resetDeadline();
+      const init: RequestInit = { method: "POST", headers: upstream.headers, body, signal: control.signal,
+        redirect: "manual", credentials: "omit", cache: "no-store" };
+      const result = this.options.invoke ? await this.options.invoke(upstream.url, init, provider) :
+        await fetch(upstream.url, init);
+      if (!result.ok || !result.body) {
+        void result.body?.cancel().catch(() => {});
+        const status = result.status >= 400 ? result.status : 502;
+        usageEnd(status);
+        return failure(status, result.status < 400 ? "invalid_upstream_response" : "upstream_error", link.protocol);
+      }
+      const headers = outputHeaders(result);
+      const reader = result.body.getReader();
+      const usage = new UsageReader(headers.get("content-type") === "text/event-stream");
+      const stream = new ReadableStream<Uint8Array>({
+        async pull(controller) {
+          try {
+            const part = await reader.read();
+            if (part.done) {
+              usageEnd(control.signal.aborted ? 499 : result.status, usage);
+              controller.close();
+              return;
+            }
+            resetDeadline();
+            usage.push(part.value);
+            controller.enqueue(part.value);
+          } catch {
+            usageEnd(req.signal.aborted ? 499 : 502);
+            controller.error(new Error("upstream_interrupted"));
+          }
+        },
+        cancel() {
+          abort();
+          usageEnd(499);
+          return reader.cancel().catch(() => {});
+        },
+      });
+      return new Response(stream, { status: result.status, headers });
+    } catch (error) {
+      const status = error instanceof Rejection ? error.status : req.signal.aborted ? 499 : control.signal.aborted ? 504 : 502;
+      abort();
+      usageEnd(status);
+      return failure(status, error instanceof Rejection ? error.code : "upstream_unavailable", link.protocol);
+    }
+  }
+
+  close() {
+    if (this.stopping) return;
+    this.stopping = true;
+    this.unsubscribe();
+    for (const controller of this.running) controller.abort();
+    this.listener.stop(true);
+    this.desk.gatewayPort = undefined;
+    this.meter.close();
+  }
+}

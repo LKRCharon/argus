@@ -3,13 +3,15 @@ import {
   closeSync, fsyncSync, lstatSync, mkdirSync, openSync, readFileSync, renameSync, unlinkSync, writeFileSync,
 } from "node:fs";
 import { dirname, join, parse, resolve, sep } from "node:path";
-import { check, type Resource, type Saved } from "./schema";
+import { check, type GatewaySettings, type Pricing, type Resource, type Saved } from "./schema";
 
 const limit = 2 * 1024 * 1024;
 export const digest = (s: string | null) => s === null ? null : createHash("sha256").update(s).digest("hex");
 type Change = { path: string; before: string | null; after: string | null };
-type Undo = { id: string; when: number; label: string; files: Change[]; resources: Resource[] };
-type State = { profiles: Saved[]; resources: Resource[]; history: Undo[]; pending?: Change[] };
+type Undo = { id: string; when: number; label: string; files: Change[]; resources: Resource[];
+  gateway?: GatewaySettings | null };
+export type State = { profiles: Saved[]; resources: Resource[]; history: Undo[]; pending?: Change[];
+  gateway?: GatewaySettings; rates?: Record<string, Pricing> };
 
 export function guard(path: string) {
   const root = parse(path).root;
@@ -71,6 +73,11 @@ export class Edits {
 }
 
 export class Vault {
+  private readonly observers = new Set<(state: State) => void>();
+  observe(fn: (state: State) => void) {
+    this.observers.add(fn);
+    return () => this.observers.delete(fn);
+  }
   readonly dir: string;
   private readonly file: string;
   private readonly key: Buffer;
@@ -146,8 +153,10 @@ export class Vault {
         check(!current.state.pending && current.revision === revision, "工作台已变化，请刷新后重新预览。");
         edits.verify();
         const files = edits.snapshot();
-        if (!undo && (files.length || trackResources)) {
-          next.history.unshift({ id: randomUUID(), when: Date.now(), label, files, resources: current.state.resources });
+        const routeChange = JSON.stringify(current.state.gateway) !== JSON.stringify(next.gateway);
+        if (!undo && (files.length || trackResources || routeChange)) {
+          next.history.unshift({ id: randomUUID(), when: Date.now(), label, files, resources: current.state.resources,
+            ...(routeChange ? { gateway: current.state.gateway ?? null } : {}) });
           next.history = next.history.slice(0, 15);
         }
         if (files.length) {
@@ -160,5 +169,7 @@ export class Vault {
       if (this.load().state.pending) this.recover();
       throw error;
     }
+    // Publish only after all native replacements and the encrypted state are durable.
+    for (const observer of this.observers) observer(next);
   }
 }
