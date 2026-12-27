@@ -75,7 +75,7 @@ function browserStorage() {
 test("first launch builds both browser bundles in a fresh checkout and reuses them on restart", async () => {
   const root = isolatedHome();
   for (const name of ["app", "pairing"]) {
-    const source = join(import.meta.dir, "../web", name + ".ts");
+    const source = join(import.meta.dir, "../web", name + ".ts").replace(/\\/g, "/");
     writeFileSync(join(root, name + ".ts"), "import " + JSON.stringify(source));
   }
   await ensureTailscaleWeb(root);

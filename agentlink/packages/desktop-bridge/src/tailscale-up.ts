@@ -87,10 +87,12 @@ function parsePort(raw: string | undefined, fallback: number, label: string): nu
 export async function ensureTailscaleWeb(root = join(import.meta.dir, "../web")): Promise<void> {
   const entries = ["app", "pairing"];
   if (entries.every(name => existsSync(join(root, name + ".js")))) return;
-  const build = await Bun.build({
-    entrypoints: entries.map(name => join(root, name + ".ts")), outdir: root, target: "browser", minify: true,
-  });
-  if (!build.success) throw new Error("构建配对页面失败，请先执行 bun install --frozen-lockfile 和 bun run desktop:build");
+  // Isolate the bundler from already-loaded server modules, as in desktop:build.
+  const build = Bun.spawn([
+    process.execPath, "build", ...entries.map(name => join(root, name + ".ts")),
+    "--outdir", root, "--target", "browser", "--minify",
+  ], { stdout: "ignore", stderr: "inherit" });
+  if (await build.exited !== 0) throw new Error("构建配对页面失败，请先执行 bun install --frozen-lockfile 和 bun run desktop:build");
 }
 
 export function formatTailscaleBanner(input: {
