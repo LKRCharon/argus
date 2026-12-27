@@ -24,6 +24,39 @@ function fakeClient(id: number, ip = "1.2.3.4"): Client & { sent: any[]; closes:
 const TOKEN = "0123456789abcdef0123";
 
 describe("relay channel buffering", () => {
+  test("embedded pairing waits for the host without buffering early input and closes the peer on revocation", () => {
+    for (const endpoint of ["controller", "android"]) {
+      const core = new RelayCore({ ...DEFAULT_OPTIONS, hostWaitMs: 5000 });
+      const device = fakeClient(1), host = fakeClient(2);
+      core.handleMessage(device, JSON.stringify({ op: "join-chan", token: TOKEN, endpoint }));
+      expect(device.sent).toEqual([]);
+      core.handleMessage(device, JSON.stringify({ op: "chan-data", delivery: "online", data: "early" }));
+      expect(device.sent.at(-1).code).toBe("not-ready");
+      expect(core.stats().bufferedFrames).toBe(0);
+      core.handleMessage(host, JSON.stringify({ op: "join-chan", token: TOKEN, endpoint: "host" }));
+      expect(host.sent).toEqual([{ op: "chan-joined", peers: 2 }]);
+      expect(device.sent.at(-1)).toEqual({ op: "chan-joined", peers: 2 });
+      core.handleClose(host);
+      expect(device.closes).toHaveLength(1);
+    }
+  });
+
+  test("a replaced waiter cannot time out its successor and missing hosts release the channel", async () => {
+    const core = new RelayCore({ ...DEFAULT_OPTIONS, hostWaitMs: 15 });
+    const old = fakeClient(1), current = fakeClient(2);
+    const join = JSON.stringify({ op: "join-chan", token: TOKEN, endpoint: "controller" });
+    core.handleMessage(old, join);
+    core.handleMessage(current, join);
+    core.handleClose(old);
+    expect(old.closes[0]?.[0]).toBe(4001);
+    expect(current.sent).toEqual([]);
+    await Bun.sleep(50);
+    expect(old.sent).toEqual([]);
+    expect(current.sent[0].code).toBe("host-unavailable");
+    core.sweep();
+    expect(core.stats().channels).toBe(0);
+  });
+
   test("a reconnecting client is not handed its own backlog", () => {
     // The bug: the buffer did not record who queued a frame, so it went to
     // whoever joined next. A phone that reconnected after a blip got its own

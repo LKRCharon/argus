@@ -43,6 +43,8 @@ export class DeviceJournal {
 /** One instance per paired device channel, sharing the local adapter and journal. */
 export class DeviceChannel {
   private session = "";
+  private closed = false;
+  get connected(): boolean { return !!this.session && !this.closed && this.now() < this.expires; }
   private expires = 0;
   private active = 0;
   private timer: ReturnType<typeof setInterval>;
@@ -62,13 +64,14 @@ export class DeviceChannel {
     const old = this.session; this.session = ""; this.expires = 0;
     if (old) await this.adapter.release(old);
   }
-  async close() { clearInterval(this.timer); this.eventSink = undefined; await this.disconnect(); }
+  async close() { this.closed = true; clearInterval(this.timer); this.eventSink = undefined; await this.disconnect(); }
   async handle(raw: any): Promise<unknown> {
+    if (this.closed) throw new Error("Device channel closed");
     if (raw?.kind === "device-hello") {
       if (raw.v !== 1 || raw.requester !== this.peer || raw.target !== this.target || typeof raw.nonce !== "string" || !/^[a-zA-Z0-9_-]{8,100}$/.test(raw.nonce)) throw new Error("Invalid device hello");
-      const capabilities = this.grants();
-      if (!capabilities.length) throw new Error("Device capabilities not granted");
       await this.disconnect();
+      const capabilities = this.grants();
+      if (this.closed || !capabilities.length) throw new Error("Device capabilities not granted");
       this.session = randomUUID(); this.expires = this.now() + 15000;
       return { kind: "device-ready", v: 1, nonce: raw.nonce, requester: this.peer, target: this.target, session: this.session, capabilities };
     }

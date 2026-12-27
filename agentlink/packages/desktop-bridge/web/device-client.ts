@@ -122,12 +122,16 @@ function defaultRelayUrl(): string {
 }
 
 export async function chooseDevice(): Promise<BrowserDevice> {
-  const params = new URLSearchParams(window.location.search);
-  const queryCode = params.get("code")?.trim() ?? "";
-  if (queryCode) {
-    params.delete("code");
-    const nextSearch = params.toString();
-    window.history.replaceState(null, "", `${window.location.pathname}${nextSearch ? `?${nextSearch}` : ""}${window.location.hash}`);
+  const url = new URL(window.location.href);
+  const fragment = new URLSearchParams(url.hash.slice(1));
+  const queryCode = (fragment.get("code") ?? url.searchParams.get("code") ?? "").trim();
+  if (fragment.has("code") || url.searchParams.has("code")) {
+    url.searchParams.delete("code");
+    if (fragment.has("code")) {
+      fragment.delete("code");
+      url.hash = fragment.toString();
+    }
+    window.history.replaceState(null, "", url);
   }
   const dialog = document.createElement("dialog");
   const form = document.createElement("form"); form.method = "dialog";

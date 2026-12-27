@@ -34,6 +34,10 @@ and phone connection are optional and must be configured by their owner.
 (`cd agentlink && bun run tailscale:up`) for an all-in-one loopback server
 (Desktop Web + embedded E2EE Relay + multi-peer `DeviceRuntimeHub` + automatic
 private `tailscale serve` HTTPS/WSS + zero-VPS Mac ↔ Windows MCP collaboration).
+Open the **local pairing** link printed in the host terminal to scan a browser
+or Android QR code, add a second device, or revoke its access while other devices
+stay connected. Use `bun run tailscale:up --role viewer` to limit new pairings
+to read-only access. Keep the local management link on the host.
 
 For browser and cross-device control of Mac and Windows coding agents, see
 [Argus Desktop Web](agentlink/packages/desktop-bridge/README.md),

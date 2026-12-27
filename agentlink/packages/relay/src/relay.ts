@@ -39,6 +39,7 @@ interface Chan {
   token: string;
   members: Client[];
   buffer: ChanBufferEntry[];
+  waiting?: { client: Client; timer: ReturnType<typeof setTimeout> };
   /**
    * Endpoint names are supplied by each paired client (for example `host` and
    * `android`). They are protocol metadata only; the relay still sees no
@@ -73,6 +74,8 @@ export class RateLimiter {
 }
 
 export interface RelayCoreOptions {
+  /** Embedded host only. Do not acknowledge the phone/browser before its host joins. */
+  hostWaitMs?: number;
   pairTtlMs: number;
   pairLimitPerMin: number;
   pairMaxClients: number;
@@ -128,11 +131,18 @@ export class RelayCore {
     if (m?.token) {
       const chan = this.chans.get(m.token);
       if (chan) {
+        if (chan.waiting?.client === client) {
+          clearTimeout(chan.waiting.timer);
+          chan.waiting = undefined;
+        }
         chan.members = chan.members.filter((c) => c !== client);
         chan.endpoints.delete(client);
         // This is transport metadata, not a business frame.  The Host uses it
         // to stop low-priority history reads once Android has gone away.
-        chan.members.forEach((member) => member.send(JSON.stringify({ op: "chan-peer-left" })));
+        chan.members.forEach(member => {
+          member.send(JSON.stringify({ op: "chan-peer-left" }));
+          if (this.opts.hostWaitMs && m.endpoint === "named:host") member.close?.(4002, "host unavailable");
+        });
       }
     }
     this.meta.delete(client);
@@ -265,6 +275,9 @@ export class RelayCore {
   // ---------- 设备通道 ----------
 
   private joinChan(client: Client, msg: { token?: unknown; endpoint?: unknown }): void {
+    if (this.opts.hostWaitMs && this.meta.get(client)?.token) {
+      return client.send(err("already-joined", "设备已加入通道"));
+    }
     const token = String(msg.token ?? "");
     if (token.length < 16 || token.length > 128) {
       return client.send(err("bad-token", "通道令牌格式不正确"));
@@ -293,11 +306,16 @@ export class RelayCore {
       ? chan.members.find((member) => member !== client && chan.endpoints.get(member) === endpoint)
       : undefined;
     if (prior) {
+      if (chan.waiting?.client === prior) {
+        clearTimeout(chan.waiting.timer);
+        chan.waiting = undefined;
+      }
       chan.members = chan.members.filter((member) => member !== prior);
       chan.endpoints.delete(prior);
       this.meta.delete(prior);
       prior.close?.(4001, "replaced by reconnect");
     }
+    if (chan.waiting && endpoint !== "named:host") return client.send(err("chan-full", "等待宿主机加入"));
     if (!chan.members.includes(client)) {
       if (chan.members.length >= this.opts.chanMaxMembers) {
         return client.send(err("chan-full", "通道已满"));
@@ -306,6 +324,29 @@ export class RelayCore {
     }
     chan.endpoints.set(client, endpoint);
     this.meta.set(client, { ...this.meta.get(client), token, endpoint });
+    // The first device-hello is online-only. During pairing the client may
+    // arrive before the host has saved the grant and opened its relay socket.
+    if (this.opts.hostWaitMs && chan.members.length === 1 && (endpoint === "named:controller" || endpoint === "named:android")) {
+      const timer = setTimeout(() => {
+        if (chan.waiting?.client !== client) return;
+        this.handleClose(client);
+        client.send(err("host-unavailable", "宿主机未就绪，请检查设备授权后重新连接"));
+        client.close?.(4002, "host unavailable");
+      }, this.opts.hostWaitMs);
+      timer.unref();
+      chan.waiting = { client, timer };
+      return;
+    }
+    this.acknowledge(chan, client, endpoint);
+    if (chan.waiting && endpoint === "named:host") {
+      const waiting = chan.waiting;
+      chan.waiting = undefined;
+      clearTimeout(waiting.timer);
+      this.acknowledge(chan, waiting.client, chan.endpoints.get(waiting.client)!);
+    }
+  }
+
+  private acknowledge(chan: Chan, client: Client, endpoint: string): void {
     client.send(JSON.stringify({ op: "chan-joined", peers: chan.members.length }));
     // 补发离线缓冲 — only what another endpoint queued, and only that is
     // drained. Endpoint names survive both sides reconnecting in either order.
@@ -328,6 +369,7 @@ export class RelayCore {
     if (!m?.token) return client.send(err("not-in-chan", "尚未加入通道"));
     const chan = this.chans.get(m.token);
     if (!chan) return client.send(err("chan-gone", "通道不存在"));
+    if (chan.waiting?.client === client) return client.send(err("not-ready", "等待宿主机加入"));
     if (JSON.stringify(msg.data ?? null).length > this.opts.chanDataMaxBytes) {
       return client.send(err("too-large", "消息过大"));
     }

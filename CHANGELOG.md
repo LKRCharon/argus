@@ -5,6 +5,8 @@ All notable changes to Argus (formerly Electronic Clam) are documented here.
 ## [Unreleased]
 
 ### Zero-VPS Tailscale One-Shot Deployment
+- **Local device pairing** — open the private loopback link printed by `tailscale:up` to issue or cancel five-minute browser and Android QR invitations, see active sessions and revoke individual grants live. `--role viewer` limits new grants to read-only access. Existing invitations from older hosts still work. The launcher builds missing browser bundles on first use.
+- **Reliable first connection** — the embedded relay waits for the host before acknowledging a browser or Android join. This prevents the first handshake from being lost without buffering online-only commands.
 - **`bun run tailscale:up` / `agentlink tailscale up`** — all-in-one zero-cloud-server mode that runs Desktop Web, an embedded AgentLink E2EE Relay (`/ws`), and multi-peer `DeviceRuntimeHub` in a single `127.0.0.1` loopback process, publishes it privately over `tailscale serve` (trusted `https://<machine>.<tailnet>.ts.net` + `wss://.../ws`, never clobbering existing ports), auto-grants capabilities on confirm-verified pairing, auto-fills relay/code in Desktop Web `?transport=paired`, and enables direct Tailscale HTTPS Mac ↔ Windows collaboration MCP via `ARGUS_COLLAB_DEVICES` (with fail-closed `Tailscale-User-Login` owner verification in `--direct-web` mode). See `agentlink/packages/desktop-bridge/docs/tailscale.md`.
 
 ### Unified Device & E2EE Protocol

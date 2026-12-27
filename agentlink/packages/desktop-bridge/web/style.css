@@ -112,6 +112,7 @@ svg { display: block; width: 16px; height: 16px; stroke-width: 1.8; }
 .request button { min-height: 32px; margin: 8px 6px 0 0; padding: 5px 10px; border: 1px solid var(--border); border-radius: 6px; background: var(--raised); }
 .request summary { cursor: pointer; }
 .composer { flex: none; width: min(824px, 100%); margin: 0 auto; padding: 8px 32px max(19px, env(safe-area-inset-bottom)); }
+.read-only { padding: 10px 16px max(12px, env(safe-area-inset-bottom)); border-top: 1px solid var(--border); color: var(--muted); text-align: center; font-size: 13px; }
 .composer-box { border: 1px solid #d2d4d3; border-radius: 8px; background: var(--composer); box-shadow: 0 1px 2px #0000000b; }
 .composer-box:focus-within { border-color: #a9b0b0; box-shadow: 0 0 0 2px #8da3a31b; }
 .composer textarea { display: block; width: 100%; min-height: 54px; max-height: 180px; resize: none; padding: 12px 14px 2px; overflow-y: auto; border: 0; outline: 0; background: transparent; line-height: 1.5; }
