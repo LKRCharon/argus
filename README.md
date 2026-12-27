@@ -23,9 +23,15 @@ or check in from a paired device. These features work independently.
 
 Keep Codex, Claude Code, Antigravity CLI (agy) and DeepSeek Harness (dsh)
 open while switching API providers. In **Argus Workbench**, attach a tool to
-the loopback gateway and reload its settings once. Pick a new provider or
-model on the same protocol. The next request goes there, even on a reused
-connection. An answer already streaming finishes on its original provider.
+the loopback gateway and reload its settings once. Switch a running Codex
+conversation from OpenAI Responses to Claude Messages or DeepSeek Chat
+Completions. The next request goes to the new provider. An answer already
+streaming finishes on its original provider.
+
+The gateway translates text and function calls between Responses, Messages,
+Chat Completions and Gemini. The next provider may receive conversation
+history and tool results. Hosted tools, images and private reasoning state
+have [limits](agentlink/packages/desktop-bridge/docs/workbench.md).
 Keep Argus running. You can also use direct configuration, undo a change
 from history or distribute MCP servers, skills and instructions per client.
 
@@ -40,7 +46,7 @@ bun run workbench:demo
 Open the private loopback URL printed in your terminal. The demo uses a
 temporary home and simulated providers and devices. Try importing selected
 profiles from the sample CC Switch database. In **API 网关**, attach Codex,
-simulate a request, switch to Studio Relay and repeat. You can also set
+simulate a request, switch to Anthropic and then DeepSeek, and repeat. You can also set
 monthly request limits, estimate costs and try a standby under **测速与切换**.
 
 For real settings, stop the demo and run `bun run workbench`. On macOS,

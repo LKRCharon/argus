@@ -16,7 +16,7 @@ while a client is attached. Quit Argus to stop it. The CLI also supports `argus 
 
 The **CC Switch** button previews compatible API profiles from a read-only
 local SQLite connection. Select the profiles you want to copy. In **测速与切换**,
-measure catalog response times, select one standby of the same protocol and
+measure catalog response times, select a standby and
 review the exact request destinations and file changes. Opt-in lasts only for
 this service session. Three consecutive transient failures plus a healthy
 standby trigger a single backed-up configuration change. Existing requests
@@ -24,11 +24,22 @@ are never forwarded or replayed.
 
 Under **API 网关**, select a tool and attach a trusted provider. Reload its
 settings once, then use **热切换** to direct the next request to another
-profile on the same protocol. HTTP and SSE are supported. Open streams keep
+profile. Open streams keep
 their original destination. A client may send conversation history to the
 next provider. Use a fresh conversation if its server-side IDs or reasoning
 state are incompatible. **恢复直连** puts the current upstream key back in the
-native client configuration and requires another reload.
+native client configuration and requires another reload. When the upstream
+cannot be used directly, **解除接入** restores the pre-attachment files after
+checking for local edits.
+
+The gateway converts visible text, function definitions, calls and results
+between Responses, Anthropic Messages, Chat Completions and Gemini. JSON and
+incremental SSE are supported. Tool calls are only released after validation.
+Translated requests use a single candidate and at most 8,192 output tokens.
+Provider-hosted tools, namespaces, private reasoning and cache hints are
+omitted. Unsupported operations such as remote compaction, image input,
+server-side history references and structured output are rejected before
+dispatch. Use the matching native protocol for provider-specific features.
 
 ## 配置与恢复
 
@@ -49,12 +60,12 @@ open ./build/Argus.app
 
 ### API 网关与热切换
 
-1. 在「供应商」导入两份同协议配置。在「API 网关」选择工具和第一份配置，点击「接入」，核对上游、模型及原生文件后确认。
+1. 在「供应商」添加或导入 API 配置。在「API 网关」选择工具和第一份配置，点击「接入」，核对上游、模型及原生文件后确认。只用 Claude 或 DeepSeek 时，也可以直接把它选作 Codex 的第一个上游。
 2. 首次让客户端重新加载配置，必要时重启一次。DSH 选择 `argus` 下的模型。发一个小请求，确认网关计数增加。如果计数未动，检查项目配置、启动参数、环境变量及所用的 DSH profile。
 3. 点击第二份配置的「热切换」。客户端入口、专用令牌和本地模型名保持原样。下一次请求使用新上游的地址、密钥和模型。工作台右侧显示实际目标。回滚这一操作也只改变路由。
-4. 使用期间保持 Argus 或工作台终端运行。退出前希望继续直连时，点击「恢复直连」并重新加载工具。该操作把当前上游的真实密钥写入原生文件。要找回接入前的文件，请逆序回滚到接入操作以前。
+4. 使用期间保持 Argus 或工作台终端运行。原生支持当前上游时，「恢复直连」把真实密钥写回工具。无法直连时，「解除接入」会检查外部改动并恢复接入前的文件。两种操作都需要重新加载工具。旧版接入没有独立的原文件备份时，先切到支持直连的上游再解除。
 
-| 工具 | 首次接入写入的本机路径 | 可在同一协议内切换的请求 |
+| 工具 | 首次接入写入的本机路径 | 客户端原生协议与接口 |
 | --- | --- | --- |
 | Codex | `/codex/v1` | Responses，包括 compact 和 input_tokens，禁用 WebSocket |
 | Claude Code | `/claude` | Anthropic Messages、count_tokens |
@@ -63,13 +74,44 @@ open ./build/Argus.app
 
 网关使用独立的 `127.0.0.1` 端口，接入后持久化。端口被占用时不会自动改写工具地址，请先检查已有工作台实例。只运行一个工作台。每个工具有独立的本机令牌，它能消耗对应供应商的额度，请保护工具配置。控制台令牌与工具令牌互不通用。不要公开监听端口。仅接受指定 HTTP 路径和未压缩的 JSON 请求体，最大 32 MiB。流式返回使用 SSE，上游连续 180 秒无数据将中止。不会跟随重定向。
 
-每次请求开始时固定上游。切换不会打断旧流，也不会把旧请求重放到新供应商。后续请求可能包含历史对话、代码或工具结果，切换前请确认接收方。所有走同一工具入口的生成请求都映射到当前选中的模型，包括工具的辅助调用。服务端会话 ID、缓存、签名推理内容和工具能力可能无法跨供应商复用，遇到不兼容时请新建对话。要更换协议，请先恢复直连再重新接入。OAuth 登录、任意文件接口、双向 WebSocket 和跨协议翻译不在支持范围内。
+每次请求开始时固定上游。切换不会打断旧流，也不会把旧请求重放到新供应商。后续请求可能包含历史对话、代码或工具结果，切换前请确认接收方。所有走同一工具入口的生成请求都映射到当前选中的模型，包括工具的辅助调用。OAuth 登录、任意文件接口和双向 WebSocket 不在支持范围内。
+
+### Codex 使用 Claude 和 DeepSeek
+
+在「添加供应商」分别建立以下配置，模型 ID 以你的账户实际可用列表为准。每份配置使用对应供应商的 API 密钥。
+
+| 上游 | 在工作台选择的协议 | 接口地址示例 |
+| --- | --- | --- |
+| Claude | Messages（`anthropic`） | `https://api.anthropic.com` |
+| DeepSeek | Chat Completions（`chat`） | `https://api.deepseek.com/v1` |
+| OpenAI | Responses（`responses`） | `https://api.openai.com/v1` |
+
+在「API 网关」选 Codex，接入第一份配置。Codex 始终使用本机 `/codex/v1/responses`。在不同上游之间点「热切换」，可以在同一进程继续提问。首次接入的上游协议与工具不匹配时，Codex 本地模型别名为 `gpt-5.4`，Claude Code 为 `claude-sonnet-4-6`。别名用于客户端选择接口行为，实际调用和用量按右侧的上游配置归属。
+
+| 转换范围 | 行为 |
+| --- | --- |
+| 普通对话 | 从每轮请求重建系统指令和可见文本，支持 JSON 与 SSE。每次转换最多输出 8192 Token，转换响应上限 32 MiB。 |
+| 函数工具 | 保留工具名、参数、调用 ID 和返回值。按序组装分段参数，等上游完整结束后才交给客户端。Argus 不执行这些工具，也不替用户审批。 |
+| 专有功能 | 不传递私有推理块、缓存标记、供应商托管工具、命名空间工具及专用采样参数。DeepSeek 官方 Chat 上游在转换时关闭思考模式，避免依赖上游的私有思考记录。 |
+| 明确拒绝 | 图片等非文本输入、结构化输出、引用服务端会话、远程压缩和跨协议计数请求不会转发。上游返回截断的工具参数或流式错误时停止，不生成虚假的成功事件。 |
+
+新上游不一定支持原模型的上下文长度、工具定义或签名要求。遇到不兼容时，先切回匹配协议的配置，或用新对话重试。相同协议走原生转发路径。
 
 「费率与上限」按供应商配置汇总本机四个工具的流量。每个 UTC 自然月按生成请求次数限额，在转发前占用一次，失败和中断也计次。达到上限后本机返回 HTTP 429，不触发自动切换。模型目录和计数接口不计次。它不会读取供应商余额或合并跨设备费用。输入输出单价按每百万 Token 美元填写，只影响之后的请求。仅当响应中能解析出完整用量且已配置单价时计入估算。缓存、推理、阶梯价格和未报告用量可能造成差异。`~/.agentlink/workbench/gateway-usage.sqlite` 只保存按月、工具与配置 ID 汇总的数据，不保存正文和密钥。回滚不会清空已用次数。
 
 ### 复验热切换
 
 在 `agentlink` 目录运行 `bun test packages/desktop-bridge/test/workbench-gateway.test.ts`。该套件只启动本机测试服务器，覆盖同一 TCP 连接换上游、跨切换的 SSE、回滚、并发限额与失败处理。
+
+以下命令分别检查 12 个跨协议方向、实际 CLI 的连续五轮对话，以及 Codex 在工具调用进行中切换上游。后两条需要本机已安装对应 CLI。测试使用临时工作区和本机模拟上游。
+
+```sh
+bun test packages/desktop-bridge/test/workbench-translation.test.ts
+bun run workbench:verify --cross codex claude agy dsh
+bun run workbench:verify --tool-turn
+```
+
+最后一项让模拟 Messages 上游分段返回一个专用测试函数的参数。Codex 请求调用时，脚本把路由切到 Chat Completions，再发回固定测试结果。新上游核对调用 ID、参数和结果后才返回回复。该测试不会执行 shell 命令或批准任何权限请求。
 
 如要验证实际安装的客户端，在 PATH 准备好所需的 CLI 后，运行 `bun run workbench:verify codex claude agy dsh`，也可只传其中一个。此命令不安装软件。它依次启动所选 CLI，用临时用户目录、空工作区、测试令牌和两个模拟上游，在同一进程的同一对话中检查两次回复。Codex 用 app-server，Claude Code 和 agy 用流式 JSON，DSH 用 ACP。每个 CLI 限时 45 秒。此项检查依赖本机 CLI 版本和运行环境，不验证真实供应商服务、账单或登录态。
 
@@ -89,7 +131,7 @@ open ./build/Argus.app
 | Anthropic Messages | `/v1/models`，避免重复 v1 | x-api-key 或配置的 Bearer |
 | Gemini | `/v1beta/models` | x-goog-api-key |
 
-在「测速与切换」选择已关联的工具，再指定一个同协议备用配置。逐一核对两端地址、模型、原生文件和潜在费用，确认后立即检查一次，之后每轮结束约 60 秒再检查。自动监测不会跨服务重启保留。
+在「测速与切换」选择已关联的工具，再指定一个备用配置。网关允许跨协议备用，直连要求同协议。逐一核对两端地址、模型、原生文件和潜在费用，确认后立即检查一次，之后每轮结束约 60 秒再检查。自动监测不会跨服务重启保留。
 
 - 主用连续 3 次超时、连接失败、HTTP 429 或 5xx，并且备用在同轮返回了目标模型，才按预览自动备份并写入一次。单次超时为 6.5 秒。鉴权失败、重定向、格式不支持、模型未列出都不计为可切换的故障。
 - 已接入网关时，连续 3 次生成请求出现上游 429、5xx 或连接故障也会触发备用检查。备用健康时只调整以后请求的路由，不重试原请求。直连模式会改写原生文件，可能需要重启或在 DSH 重新选择模型。
@@ -109,7 +151,7 @@ open ./build/Argus.app
 ]
 ```
 
-| 工具 | 可用协议 | 写入范围 |
+| 工具 | 直连可用协议 | 写入范围 |
 | --- | --- | --- |
 | Codex | `responses` | `~/.codex/config.toml` 的默认模型和 `model_providers.argus_workbench`，使用 `experimental_bearer_token`。不改 `auth.json` |
 | Claude Code | `anthropic` | `~/.claude/settings.json` 的 model 与 env 中的模型、地址和鉴权。`auth` 默认 `apiKey`，可选 `token` |
