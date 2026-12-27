@@ -19,6 +19,12 @@ Argus keeps your Mac awake while coding agents work and restores normal sleep
 when they stop. You can also review code through a read-only ChatGPT connection
 or check in from a paired device. These features work independently.
 
+## [Workbench · Public Preview 1](docs/workbench-preview.md)
+
+Run two Codex terminals on different providers, switch just one from Claude to DeepSeek and see which project spent what. The standalone preview opens in an offline demo by default. It has its own launch command and does not replace the macOS app.
+
+Try `bun run preview` in `agentlink` after installing dependencies, or use the [preview builds and walkthrough](docs/workbench-preview.md). A live compatibility check can make up to five billable calls after confirmation. The demo makes none.
+
 ## Switch API providers and share tools
 
 Keep Codex, Claude Code, Antigravity CLI (agy) and DeepSeek Harness (dsh)

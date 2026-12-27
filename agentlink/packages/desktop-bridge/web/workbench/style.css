@@ -17,6 +17,9 @@
 }
 * { box-sizing: border-box }
 .scope + .scope { margin-top: 14px }
+.demoGuide { margin-top: 14px }
+.demoGuide > .ico { color: var(--accent) }
+.demoGuide p { color: var(--muted); font-size: 12px; margin-top: 3px }
 .diagnosis + .diagnosis { margin-top: 10px }
 .checks { display: grid; grid-template-columns: repeat(auto-fit,minmax(96px,1fr)); gap: 12px; padding: 16px 20px; border-top: 1px solid var(--line) }
 .checks > div { display: grid; gap: 3px; font-variant-numeric: tabular-nums }

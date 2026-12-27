@@ -49,6 +49,20 @@ jobs:
           bun run chatgpt install --codex-home
           ../build/Argus.app/Contents/MacOS/Argus chatgpt demo --json
 
+      - name: Build and verify standalone Workbench preview
+        if: github.ref == 'refs/heads/agent/argus-public-preview-1'
+        working-directory: agentlink
+        run: bun run preview:build
+
+      - name: Archive tested Workbench preview
+        if: github.ref == 'refs/heads/agent/argus-public-preview-1'
+        uses: actions/upload-artifact@v4
+        with:
+          name: Argus-Workbench-Preview-1-${{ runner.os }}-${{ runner.arch }}
+          path: build/argus-preview/
+          if-no-files-found: error
+          retention-days: 30
+
   android:
     name: Android debug build
     runs-on: ubuntu-latest
@@ -102,3 +116,16 @@ jobs:
 
       - name: Build agentlink app
         run: bun run build:app
+
+      - name: Build and verify standalone Workbench preview
+        if: github.ref == 'refs/heads/agent/argus-public-preview-1'
+        run: bun run preview:build
+
+      - name: Archive tested Workbench preview
+        if: github.ref == 'refs/heads/agent/argus-public-preview-1'
+        uses: actions/upload-artifact@v4
+        with:
+          name: Argus-Workbench-Preview-1-${{ runner.os }}-${{ runner.arch }}
+          path: build/argus-preview/
+          if-no-files-found: error
+          retention-days: 30

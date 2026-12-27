@@ -10,6 +10,8 @@ import { LocalApi } from "./local-api";
 import { Workbench, type Plan } from "./workbench";
 import { Routing } from "./routing";
 import { demoProbe } from "./health";
+import { launch } from "./scopes";
+import { checkPreview } from "./preview-check";
 
 const headers = {
   "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff", "X-Frame-Options": "DENY",
@@ -18,6 +20,9 @@ const headers = {
 };
 
 declare const ARGUS_PACKAGED: boolean;
+declare const ARGUS_EMBEDDED: string;
+const embedded: { html: string; script: string; css: string; icon: string } | undefined =
+  typeof ARGUS_EMBEDDED === "string" ? JSON.parse(ARGUS_EMBEDDED) : undefined;
 async function buildClient(web: string) {
   const build = await Bun.build({ entrypoints: [join(web, "app.ts")], target: "browser", minify: true });
   if (!build.success) throw new Error("Workstation web build failed");
@@ -29,12 +34,13 @@ export async function serve(desk: Workbench, fleet: Fleet | null, demo: boolean,
   const packaged = typeof ARGUS_PACKAGED !== "undefined" && ARGUS_PACKAGED;
   const web = packaged ? import.meta.dir : join(import.meta.dir, "../../web/workbench");
   const assets = new Map([
-    ["/", { type: "text/html", data: await Bun.file(join(web, "index.html")).text() }],
-    ["/app.js", { type: "text/javascript", data: packaged ? await Bun.file(join(web, "app.js")).text() : await buildClient(web) }],
-    ["/style.css", { type: "text/css", data: await Bun.file(join(web, "style.css")).text() }],
+    ["/", { type: "text/html", data: embedded?.html ?? await Bun.file(join(web, "index.html")).text() }],
+    ["/app.js", { type: "text/javascript", data: embedded?.script ?? (packaged ? await Bun.file(join(web, "app.js")).text() : await buildClient(web)) }],
+    ["/style.css", { type: "text/css", data: embedded?.css ?? await Bun.file(join(web, "style.css")).text() }],
   ]);
   const token = randomBytes(32).toString("hex");
-  const icon = Bun.file(join(web, packaged ? "icon.png" : "../../../../../docs/assets/argus-icon-transparent.png"));
+  const icon = embedded ? Buffer.from(embedded.icon, "base64") :
+    Bun.file(join(web, packaged ? "icon.png" : "../../../../../docs/assets/argus-icon-transparent.png"));
   const pending = new Map<string, { expires: number; plan: Plan }>();
   const routes = new Routing(desk, demo ? demoProbe : undefined);
   const api = new LocalApi(desk, {
@@ -158,9 +164,21 @@ export async function serve(desk: Workbench, fleet: Fleet | null, demo: boolean,
 }
 
 if (import.meta.main) {
-  const checkOnly = process.argv.includes("--check");
-  const demo = checkOnly || process.argv.includes("--demo");
-  const native = process.argv.includes("--native");
+  const args = process.argv.slice(2);
+  const preview = !!embedded || args[0] === "--preview";
+  if (!embedded && preview) args.shift();
+  if (preview && args[0] === "run") process.exit(await launch(args.slice(1)));
+  if (preview && (args.length > 1 || !["demo", "start", "--check"].includes(args[0] ?? "demo"))) {
+    console.log("Argus Workbench · Public Preview 1\n" +
+      "argus-preview [demo]      Offline demo (default)\n" +
+      "argus-preview start       Use real local settings\n" +
+      "argus-preview run <codex|claude|agy|dsh> [--session name] [-- client args]\n" +
+      "argus-preview --check     Isolated self-test");
+    process.exit(args.length === 1 && ["--help", "--version", "-h"].includes(args[0]) ? 0 : 2);
+  }
+  const checkOnly = args.includes("--check");
+  const demo = preview ? args[0] !== "start" : checkOnly || args.includes("--demo");
+  const native = !preview && args.includes("--native");
   const home = realpathSync(demo ? mkdtempSync(join(tmpdir(), "argus-demo-")) : homedir());
   if (demo) process.on("exit", () => rmSync(home, { recursive: true, force: true }));
   try {
@@ -189,6 +207,7 @@ if (import.meta.main) {
         headers: { Origin: url.origin, "Content-Type": "application/json", Authorization: "Bearer " + url.hash.slice(1) },
         body: "{}" });
       check(state.ok && (await state.json() as { demo: boolean }).demo, "工作台隔离验证失败。");
+      if (preview) await checkPreview(url);
       console.log("Argus Workbench OK");
       finish();
     } else if (native) {
@@ -201,7 +220,8 @@ if (import.meta.main) {
       announced = true;
       announce(enabled);
     } else {
-      console.log("Argus Workbench" + (demo ? " · DEMO" : "") + "\n" + app.url + "\n仅限本机访问，请勿分享此链接。");
+      console.log("Argus Workbench" + (preview ? " · Public Preview 1" : "") + (demo ? " · DEMO" : " · LOCAL") +
+        "\n" + app.url + "\n仅限本机访问，请勿分享此链接。按 Ctrl+C 停止。");
     }
   } catch (e) {
     console.error(e instanceof Notice ? e.message : "启动失败，请检查本机工作台目录、密钥和依赖。");

@@ -100,6 +100,9 @@ function providers(s: State, t: Tool, all: boolean) {
         `<p>${warning ? "原生配置暂时无法解析，请先核对文件。" : "从已有设置导入，或手动添加供应商。"}</p>`}
       </div>${link ? button("nav", "网关已接入", Router, "glass", "gateway") :
         button("scan", "读取 " + names[t] + " 配置", ArrowDownToLine, "glass")}</section>
+    ${s.demo ? `<div class="sheet row demoGuide">${i(Terminal)}<div class="label"><strong>两个终端，两条独立路由</strong>
+      <p>新建 review 和 write，只切换其中一个会话。全部使用离线样例。</p></div>
+      ${button("nav", "开始体验", ArrowRight, "swap", "scopes")}</div>` : ""}
     <div class="sectionTitle"><h2>供应商配置</h2>
       <div class="filter"><button data-act="filter" data-id="match" aria-pressed="${!all}">兼容 ${enabled.length}</button>
       <button data-act="filter" data-id="all" aria-pressed="${all}">全部 ${s.providers.length}</button></div>
