@@ -65,7 +65,8 @@ export async function serve(desk: Workbench, fleet: Fleet | null, demo: boolean,
     if (path === "state") return { ...desk.state(), ...routes.status(), gateway: api.status(), demo, fleet: !!fleet, fleetError };
     if (demo && path === "gateway-demo") {
       const t = tool.parse(body.tool);
-      const b = desk.vault.load().state.gateway?.links[t];
+      const g = desk.vault.load().state.gateway;
+      const b = body.scope ? g?.scopes?.find(s => s.tool === t && s.id === body.scope)?.link : g?.links[t];
       check(b, "请先接入本机网关。");
       const suffix = { responses: "v1/responses", anthropic: "v1/messages", chat: "v1/chat/completions",
         genai: "v1beta/models/demo:generateContent" }[b.protocol];

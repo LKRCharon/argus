@@ -134,6 +134,17 @@ function chooseBackup() {
     field("备用配置", `<select required name="backup">${backups.map(p => option(p.id, [p.name, protocols[p.protocol], p.model, p.host].join(" · "))).join("")}</select>`) +
     "<p>仅在本次服务运行期间生效。已接入网关时，关闭窗口仍会继续监测。退出 Argus 或终端服务后停止。</p>", "预览规则", "watch");
 }
+function scopeForm(id?: string) {
+  const scope = state.scopes.find(v => v.id === id);
+  const choices = state.providers.filter(p => p.id !== scope?.profile);
+  if (!choices.length) return tell("请先添加可选的供应商配置。");
+  dialog(scope ? "热切换 · " + scope.name : "新建独立路由 · " + names[tool],
+    (scope ? input("scope", "", scope.id, 'type="hidden"') :
+      field("路由名称", input("name", "如 review，使用小写字母开头")) +
+      field("项目目录（留空则为命名会话）", input("project", "本机绝对路径", "", ""))) +
+    field("上游模型", `<select name="id">${choices.map(p => option(p.id, p.name + " · " + p.model + " / " + protocols[p.protocol])).join("")}</select>`),
+    "预览", scope ? "scope-switch" : "scope-create");
+}
 function pricing(id: string) {
   const p = state.providers.find(v => v.id === id);
   if (!p) throw Error("请先刷新配置。");
@@ -173,6 +184,10 @@ async function submit(form: HTMLFormElement) {
     if (result.workspace || result.id) dialog("操作回执", `<p>${h(result.message)}</p>
       <code>${h(result.workspace ?? result.id)}</code><small>${h(result.handoffKey)}</small>`);
     else tell(result.message);
+  } else if (op === "scope-create") {
+    await preview({ op, tool, name: value("name"), project: value("project") || undefined, id: value("id") });
+  } else if (op === "scope-switch") {
+    await preview({ op, scope: value("scope"), id: value("id") });
   } else if (op === "pricing") {
     const number = (key: string) => value(key) ? Number(value(key)) : null;
     const rates = { input: number("input"), output: number("output"), requests: number("requests") };
@@ -232,12 +247,15 @@ async function click(act: string, id: string) {
     case "gateway-bind": case "switch": return preview({ op: act, tool, id });
     case "gateway-unbind": case "scan": return preview({ op: act, tool });
     case "pricing": return pricing(id);
+    case "scope-create": return scopeForm();
+    case "scope-switch": return scopeForm(id);
+    case "scope-delete": return preview({ op: act, scope: id });
     case "migrate": return preview({ op: act });
     case "measure": return preview({ op: act, ids: [id] });
     case "measure-all": return measureAll();
     case "watch": return chooseBackup();
     case "gateway-demo": case "outage": case "stop-watch": {
-      const result = await api<Result>(act, { tool });
+      const result = await api<Result>(act, { tool, ...(act === "gateway-demo" && id ? { scope: id } : {}) });
       await refresh();
       return tell(result.message);
     }
@@ -267,12 +285,13 @@ app.addEventListener("input", e => {
 });
 window.setInterval(() => { if (page === "fleet" && !document.hidden && !panel.open) void fleetStatus(); }, 30000);
 window.setInterval(() => {
-  if (busy || !state || (page !== "gateway" && !state.policies.some(w => w.status === "watching")) || document.hidden || panel.open) return;
+  const live = page === "gateway" || page === "scopes";
+  if (busy || !state || (!live && !state.policies.some(w => w.status === "watching")) || document.hidden || panel.open) return;
   if (page === "providers" && document.activeElement?.id === "query") return;
   void work(async () => {
     const next = await api<State>("state");
     const samePolicies = JSON.stringify(state.policies) === JSON.stringify(next.policies);
-    if (samePolicies && (page !== "gateway" || (next.revision === state.revision &&
+    if (samePolicies && (!live || (next.revision === state.revision &&
       JSON.stringify(next.gateway) === JSON.stringify(state.gateway) && JSON.stringify(next.active) === JSON.stringify(state.active)))) return;
     const scroll = document.querySelector("main")?.scrollTop ?? 0;
     const focus = document.activeElement instanceof HTMLButtonElement ? document.activeElement.dataset : null;

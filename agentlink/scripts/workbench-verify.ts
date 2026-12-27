@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { roots } from "../packages/desktop-bridge/src/workbench/formats";
 import { LocalApi } from "../packages/desktop-bridge/src/workbench/local-api";
+import { instance } from "../packages/desktop-bridge/src/workbench/scopes";
 import { tools, tool, type Tool } from "../packages/desktop-bridge/src/workbench/schema";
 import { Workbench } from "../packages/desktop-bridge/src/workbench/workbench";
 
@@ -118,11 +119,14 @@ async function verify(t: Tool) {
   try {
     desk.plan({ op: "import", profiles: servers.map(s => s.profile) }).run();
     const providers = desk.state().providers;
-    desk.plan({ op: "gateway-bind", tool: t, id: providers[0].id }).run();
+    desk.plan(scoped ? { op: "scope-create", tool: t, name: "review", id: providers[0].id } :
+      { op: "gateway-bind", tool: t, id: providers[0].id }).run();
+    const scope = desk.state().scopes[0]?.id;
     const proxy = "http://127.0.0.1:1", local = "127.0.0.1,localhost";
     const child = Bun.spawn([executable, ...args], {
       cwd, stdin: "pipe", stdout: "pipe", stderr: "ignore",
       env: { PATH: process.env.PATH, HOME: home, CODEX_HOME: join(home, ".codex"), DSH_HOME: join(home, ".dsh"),
+        ...(scoped ? instance(desk.vault, t, cwd, "review", {}).env : {}),
         CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1", DISABLE_AUTOUPDATER: "1", DISABLE_TELEMETRY: "1",
         NO_PROXY: local, no_proxy: local, HTTP_PROXY: proxy, HTTPS_PROXY: proxy, http_proxy: proxy, https_proxy: proxy,
         LANG: "C.UTF-8", TERM: "dumb" },
@@ -177,7 +181,8 @@ async function verify(t: Tool) {
       assert(session && answered && received.has(name),
         t + " missing " + providers[round].protocol + " fixture reply on turn " + (round + 1));
       if (++round === route.length) return;
-      const plan = desk.plan({ op: "switch", tool: t, id: providers[round].id });
+      const plan = desk.plan(scoped ? { op: "scope-switch", scope, id: providers[round].id } :
+        { op: "switch", tool: t, id: providers[round].id });
       assert.equal(plan.paths.length, 0);
       plan.run();
       answered = false;
@@ -219,5 +224,6 @@ async function verify(t: Tool) {
 
 const cross = process.argv.includes("--cross");
 const toolTurn = process.argv.includes("--tool-turn");
-const requested = toolTurn ? ["codex"] : process.argv.slice(2).filter(v => v !== "--cross");
+const scoped = process.argv.includes("--scoped");
+const requested = toolTurn ? ["codex"] : process.argv.slice(2).filter(v => v !== "--cross" && v !== "--scoped");
 for (const t of requested.length ? requested.map(v => tool.parse(v)) : tools) await verify(t);

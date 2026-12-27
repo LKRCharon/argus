@@ -18,6 +18,7 @@
     "c2c": "bun --no-env-file packages/chatgpt/src/launcher.ts",
     "workbench": "bun --no-env-file packages/desktop-bridge/src/workbench/serve.ts",
     "workbench:demo": "bun --no-env-file packages/desktop-bridge/src/workbench/serve.ts --demo",
+    "workbench:run": "bun --no-env-file scripts/workbench-run.ts",
     "workbench:bundle": "bun --no-env-file scripts/workbench-bundle.ts",
     "workbench:verify": "bun --no-env-file scripts/workbench-verify.ts",
     "build:app": "bun run --filter @agentlink/app build",

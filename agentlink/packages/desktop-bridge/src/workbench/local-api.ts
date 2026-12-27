@@ -5,7 +5,7 @@ import { Meter, UsageReader } from "./gateway-usage";
 import { Bridge, translateRequest } from "./gateway-bridge";
 import type { Workbench } from "./workbench";
 
-type Target = { link: Binding; provider: Saved; rates?: Pricing };
+type Target = { link: Binding; provider: Saved; rates?: Pricing; scope?: string; live: Live };
 type Inference = (url: URL, init: RequestInit, profile: Saved) => Promise<Response>;
 type Options = {
   invoke?: Inference;
@@ -18,7 +18,8 @@ const newLive = (): Live => ({ active: 0, requests: 0 });
 // Separate origin from the workbench. A client token has no admin access,
 // no URL selection rights, and cannot be used by any other tool.
 export class LocalApi {
-  private targets = new Map<Tool, Target>();
+  private targets = new Map<Tool, Target[]>();
+  private scoped = new Map<string, Live>();
   private readonly live = { codex: newLive(), claude: newLive(), agy: newLive(), dsh: newLive() };
   private readonly meter: Meter;
   private readonly listener: Bun.Server<undefined>;
@@ -48,13 +49,21 @@ export class LocalApi {
   }
 
   private publish(state: State) {
-    const next = new Map<Tool, Target>();
-    for (const t of tools) {
-      const b = state.gateway?.links[t];
+    const next = new Map<Tool, Target[]>(), scoped = new Map<string, Live>();
+    const add = (t: Tool, b?: Binding, scope?: string) => {
       const p = state.profiles.find(p => p.id === b?.profile);
-      if (!b || !p || state.gateway?.port !== this.listener.port) continue;
-      next.set(t, { link: { ...b }, provider: { ...p }, rates: state.rates?.[p.id] });
+      if (!b || !p || state.gateway?.port !== this.listener.port) return;
+      const live = scope ? this.scoped.get(scope) ?? newLive() : this.live[t];
+      if (scope) scoped.set(scope, live);
+      const targets = next.get(t) ?? [];
+      targets.push({ link: { ...b }, provider: { ...p }, rates: state.rates?.[p.id], scope, live });
+      next.set(t, targets);
+    };
+    for (const t of tools) {
+      add(t, state.gateway?.links[t]);
     }
+    for (const s of state.gateway?.scopes ?? []) add(s.tool, s.link, s.id);
+    this.scoped = scoped;
     this.targets = next;
     this.notify();
   }
@@ -65,7 +74,7 @@ export class LocalApi {
     this.options.activity?.(enabled);
   }
   status() {
-    return { port: this.listener.port, live: this.live, ...this.meter.report() };
+    return { port: this.listener.port, live: this.live, scoped: Object.fromEntries(this.scoped), ...this.meter.report() };
   }
 
   private async handle(req: Request, server: Bun.Server<undefined>) {
@@ -80,10 +89,9 @@ export class LocalApi {
     const tool = match[1] as Tool;
     // Snapshot before the first await. Publishing a later route never
     // changes the headers, model, cost or destination of this request.
-    const target = this.targets.get(tool);
-    if (!target || !authorized(h, target.link)) return failure(401, "invalid_client_key");
-    const { provider, link, rates } = target;
-    const live = this.live[tool];
+    const target = this.targets.get(tool)?.find(v => authorized(h, v.link));
+    if (!target) return failure(401, "invalid_client_key");
+    const { provider, link, rates, live, scope } = target;
     const start = Date.now();
     const control = new AbortController();
     let completed = false;
@@ -105,7 +113,7 @@ export class LocalApi {
       if (!this.stopping && ticket) {
         const tally = usage?.finish();
         ticket(status < 400 && !usage?.failed, tally);
-        if (status !== 499) this.options.result?.(tool, provider.id, status);
+        if (!scope && status !== 499) this.options.result?.(tool, provider.id, status);
       }
     };
     try {

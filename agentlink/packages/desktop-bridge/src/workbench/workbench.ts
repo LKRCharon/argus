@@ -1,5 +1,6 @@
 import { randomBytes, randomUUID } from "node:crypto";
-import { relative, sep } from "node:path";
+import { isAbsolute, relative, sep } from "node:path";
+import { realpathSync, statSync } from "node:fs";
 import { check, action, compatible, tools, type Profile, type Resource, type Tool } from "./schema";
 import { digest, Edits, Vault, type State } from "./storage";
 import { identity, sync } from "./resources";
@@ -10,6 +11,13 @@ import { migration } from "./migration";
 const summary = (p: Profile) => ({ name: p.name, model: p.model, host: new URL(p.url).host, protocol: p.protocol });
 const native = (t: Tool, p: Profile) => (compatible[p.protocol] as Tool[]).includes(t);
 const defaultWire = { codex: "responses", claude: "anthropic", agy: "chat", dsh: "chat" } as const;
+function binding(t: Tool, p: Profile & { id: string }) {
+  check(!p.key.startsWith("argus-local-"), "不支持将本机网关作为上游。");
+  const protocol = native(t, p) ? p.protocol : defaultWire[t];
+  const model = protocol === p.protocol ? p.model : t === "codex" ? "gpt-5.4" :
+    t === "claude" ? "claude-sonnet-4-6" : p.model;
+  return { profile: p.id, protocol, model, token: "argus-local-" + randomBytes(32).toString("hex") };
+}
 const wireName = { responses: "Responses", anthropic: "Messages", chat: "Chat Completions", genai: "Gemini" };
 function translation(from: Profile["protocol"], to: Profile["protocol"]) {
   if (from === to) return [];
@@ -51,6 +59,8 @@ export class Workbench {
     return {
       revision,
       providers: state.profiles.map(p => ({ ...summary(p), id: p.id })),
+      scopes: (state.gateway?.scopes ?? []).map(({ link, ...scope }) =>
+        ({ ...scope, profile: link.profile, model: link.model, protocol: link.protocol })),
       active: Object.fromEntries(tools.map(t => [t, this.current(state, t)])),
       links: Object.fromEntries(tools.flatMap(t => {
         const b = state.gateway?.links[t];
@@ -114,7 +124,9 @@ export class Workbench {
         check(p, "配置不存在。");
         check(!tools.some(t => state.gateway?.links[t]?.profile === a.id || this.current(state, t) === a.id),
           "请先切换仍使用此配置的工具。");
-        check(!state.history.some(item => tools.some(t => item.gateway?.links[t]?.profile === a.id)),
+        check(!state.gateway?.scopes?.some(s => s.link.profile === a.id), "请先切换仍使用此配置的项目或会话。");
+        check(!state.history.some(item => tools.some(t => item.gateway?.links[t]?.profile === a.id) ||
+          item.gateway?.scopes?.some(s => s.link.profile === a.id)),
           "恢复网关历史还需要这份配置，请保留到相关备份过期。");
         state.profiles = state.profiles.filter(p => p.id !== a.id);
         if (state.rates) delete state.rates[a.id];
@@ -132,17 +144,53 @@ export class Workbench {
           a.rates.input === null ? "不估算新增费用。" : "每百万 Token 输入 $" + a.rates.input + "，输出 $" + a.rates.output + "。仅对后续请求生效。");
         break;
       }
+      case "scope-create": {
+        const p = state.profiles.find(p => p.id === a.id);
+        check(p && this.gatewayPort, "网关尚未启动或配置不存在。");
+        const gateway = state.gateway ??= { port: this.gatewayPort, links: {} };
+        const scopes = gateway.scopes ??= [];
+        check(scopes.length < 64, "最多支持 64 条独立路由。");
+        check(!scopes.some(s => s.tool === a.tool && s.name === a.name), "此工具下的路由名称已使用。");
+        let project: string | undefined;
+        if (a.project) {
+          check(isAbsolute(a.project) && statSync(a.project, { throwIfNoEntry: false })?.isDirectory(),
+            "请填写本机已有项目目录的绝对路径。");
+          project = realpathSync(a.project);
+          check(!scopes.some(s => s.tool === a.tool && s.project && !relative(s.project, project!)), "该工具在这个目录已有路由。");
+        }
+        const link = binding(a.tool, p);
+        scopes.push({ id: randomUUID(), name: a.name, tool: a.tool, project, link });
+        title = "新建" + (project ? "项目" : "会话") + "路由 · " + a.name;
+        notes.push(a.tool + " → " + p.url + " · " + p.model, project ?? "启动时用 --session " + a.name + " 指定会话。",
+          "通过 Argus 启动的工具使用独立配置。不更改默认路由或已有终端。", ...translation(link.protocol, p.protocol));
+        break;
+      }
+      case "scope-switch":
+      case "scope-delete": {
+        const scopes = state.gateway?.scopes;
+        const s = scopes?.find(s => s.id === a.scope);
+        check(scopes && s && this.gatewayPort, "独立路由不存在或网关未就绪。");
+        notes.push(s.tool + " · " + (s.project ?? s.name));
+        if (a.op === "scope-delete") {
+          title = "撤销独立路由 · " + s.name;
+          scopes.splice(scopes.indexOf(s), 1);
+          notes.push("新请求将被拒绝。在途请求继续，独立配置和本地会话文件保留。回滚会重新启用原令牌。");
+        } else {
+          const p = state.profiles.find(p => p.id === a.id);
+          check(p && p.id !== s.link.profile && !p.key.startsWith("argus-local-"), "已在使用该配置或目标不可用。");
+          s.link.profile = p.id;
+          title = s.name + " → " + p.name;
+          notes.push(p.url + " · " + p.model, "仅该路由的后续请求及其上下文将发往新供应商。其他路由和在途请求不变。",
+            ...translation(s.link.protocol, p.protocol));
+        }
+        break;
+      }
       case "gateway-bind": {
         const p = state.profiles.find(p => p.id === a.id);
         check(p && this.gatewayPort, "网关尚未启动或配置不存在。");
         const gateway = state.gateway ??= { port: this.gatewayPort, links: {} };
         check(gateway.port === this.gatewayPort && !gateway.links[a.tool], "请检查网关端口或已有接入。");
-        check(!p.key.startsWith("argus-local-"), "不支持将本机网关作为上游。");
-        const protocol = native(a.tool, p) ? p.protocol : defaultWire[a.tool];
-        const alias = protocol === p.protocol ? p.model : a.tool === "codex" ? "gpt-5.4" :
-          a.tool === "claude" ? "claude-sonnet-4-6" : p.model;
-        const b = gateway.links[a.tool] = { profile: p.id, protocol, model: alias,
-          token: "argus-local-" + randomBytes(32).toString("hex") };
+        const b = gateway.links[a.tool] = binding(a.tool, p);
         const local = gatewayProfile(a.tool, gateway.port, b);
         switchProvider(r, e, a.tool, local, true);
         (state.attachments ??= {})[b.token] = e.snapshot();
