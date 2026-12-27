@@ -207,10 +207,13 @@ test("monthly cap is shared across tools, reserved before dispatch and retained 
   for (const value of ["private", "no usage here", p.key, key("A")]) expect(db.includes(value)).toBeFalse();
 });
 
-test("switch verifies native attachment, rejects protocol drift and revokes detached keys", async () => {
+test("cross-protocol switch keeps the native wire and unbinding revokes the local token", async () => {
   const { p, change } = prepare("agy", "genai");
   desk.plan({ op: "import", profiles: [{ protocol: "chat", name: "C", url: origins[0].url.origin, model: "c", key: "c" }] }).run();
-  expect(() => desk.plan({ op: "switch", tool: "agy", id: desk.state().providers[2].id })).toThrow("协议");
+  desk.plan({ op: "switch", tool: "agy", id: desk.state().providers[2].id }).run();
+  expect(desk.state().links.agy?.protocol).toBe("genai");
+  expect(route("agy")).toEqual(p);
+  undo();
   desk.plan({ op: "gateway-unbind", tool: "agy" }).run();
   expect((await post(p)).status).toBe(401);
   expect(route("agy").key).toBe(key("A"));

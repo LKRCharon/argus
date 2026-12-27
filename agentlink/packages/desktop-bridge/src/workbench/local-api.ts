@@ -2,6 +2,7 @@ import { check, Notice, tools, type Binding, type Pricing, type Saved, type Tool
 import { type State } from "./storage";
 import { authorized, failure, models, modelBody, outputHeaders, prepare, Rejection } from "./gateway-wire";
 import { Meter, UsageReader } from "./gateway-usage";
+import { Bridge, translateRequest } from "./gateway-bridge";
 import type { Workbench } from "./workbench";
 
 type Target = { link: Binding; provider: Saved; rates?: Pricing };
@@ -51,7 +52,7 @@ export class LocalApi {
     for (const t of tools) {
       const b = state.gateway?.links[t];
       const p = state.profiles.find(p => p.id === b?.profile);
-      if (!b || !p || p.protocol !== b.protocol || state.gateway?.port !== this.listener.port) continue;
+      if (!b || !p || state.gateway?.port !== this.listener.port) continue;
       next.set(t, { link: { ...b }, provider: { ...p }, rates: state.rates?.[p.id] });
     }
     this.targets = next;
@@ -110,8 +111,10 @@ export class LocalApi {
     try {
       if (req.method === "GET") return models(link, match[2]);
       if (req.method !== "POST") throw new Rejection(405, "method_not_allowed");
-      const upstream = prepare(tool, provider, req, local, match[2]);
-      const body = await modelBody(req, provider);
+      const conversion = link.protocol === provider.protocol ? undefined :
+        await translateRequest(link, provider, req, match[2]);
+      const upstream = prepare(tool, provider, req, local, conversion?.path ?? match[2], conversion?.stream);
+      const body = conversion?.body ?? await modelBody(req, provider);
       if (req.signal.aborted || this.stopping) throw new Rejection(499, "client_closed");
       if (upstream.billable) {
         ticket = this.meter.take(tool, provider.id, rates);
@@ -139,22 +142,59 @@ export class LocalApi {
       }
       const headers = outputHeaders(result);
       const reader = result.body.getReader();
-      const usage = new UsageReader(headers.get("content-type") === "text/event-stream");
+      const sse = headers.get("content-type") === "text/event-stream";
+      const usage = new UsageReader(sse);
+      const bridge = conversion && new Bridge(conversion, provider.protocol, sse, usage);
+      if (conversion && bridge) {
+        headers.set("content-type", conversion.stream ? "text/event-stream" : "application/json");
+        if (!conversion.stream) {
+          try {
+            for (;;) {
+              const part = await reader.read();
+              if (part.done) break;
+              resetDeadline();
+              bridge.push(part.value);
+            }
+            const bytes = bridge.finish();
+            usageEnd(result.status, usage);
+            return new Response(bytes, { status: result.status, headers });
+          } catch {
+            void reader.cancel().catch(() => {});
+            throw new Rejection(req.signal.aborted ? 499 : control.signal.aborted ? 504 : 502, "invalid_upstream_reply");
+          }
+        }
+      }
       const stream = new ReadableStream<Uint8Array>({
         async pull(controller) {
           try {
-            const part = await reader.read();
-            if (part.done) {
-              usageEnd(control.signal.aborted ? 499 : result.status, usage);
-              controller.close();
+            for (;;) {
+              const part = await reader.read();
+              if (part.done) {
+                if (bridge && !control.signal.aborted) controller.enqueue(bridge.finish());
+                usageEnd(control.signal.aborted ? 499 : result.status, usage);
+                controller.close();
+                return;
+              }
+              resetDeadline();
+              if (bridge) {
+                const bytes = bridge.push(part.value);
+                if (!bytes?.length) continue;
+                controller.enqueue(bytes);
+              } else {
+                usage.push(part.value);
+                controller.enqueue(part.value);
+              }
               return;
             }
-            resetDeadline();
-            usage.push(part.value);
-            controller.enqueue(part.value);
           } catch {
-            usageEnd(req.signal.aborted ? 499 : 502);
-            controller.error(new Error("upstream_interrupted"));
+            const status = req.signal.aborted ? 499 : control.signal.aborted ? 504 : 502;
+            abort();
+            void reader.cancel().catch(() => {});
+            usageEnd(status, usage);
+            if (bridge && status !== 499) {
+              controller.enqueue(bridge.failure());
+              controller.close();
+            } else controller.error(new Error("upstream_interrupted"));
           }
         },
         cancel() {

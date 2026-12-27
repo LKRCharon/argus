@@ -38,8 +38,9 @@ export function models(link: Binding, path: string) {
   return Response.json(match[1] ? model : list, { headers: safeHeaders });
 }
 
-export function prepare(tool: Tool, p: Saved, req: Request, local: URL, path: string) {
+export function prepare(tool: Tool, p: Saved, req: Request, local: URL, path: string, translatedStream?: boolean) {
   const wire = p.protocol;
+  const native = translatedStream === undefined;
   const base = new URL(p.url);
   let prefix = base.pathname.replace(/\/+$/, "");
   const unversioned = path.replace(/^\/v1(?=\/)/, "");
@@ -49,14 +50,14 @@ export function prepare(tool: Tool, p: Saved, req: Request, local: URL, path: st
     billable = !suffix.endsWith("/input_tokens");
   }
   if (wire === "chat" && unversioned === "/chat/completions") {
-    if (tool === "agy" && !prefix.endsWith("/v1")) prefix += "/v1";
+    if (native && tool === "agy" && !prefix.endsWith("/v1")) prefix += "/v1";
     suffix = unversioned;
   }
   if (wire === "anthropic" && ["/messages", "/messages/count_tokens"].includes(unversioned)) {
     if (!prefix.endsWith("/v1")) prefix += "/v1";
     suffix = unversioned;
     billable = !suffix.endsWith("/count_tokens");
-    if (local.searchParams.get("beta") === "true") base.searchParams.set("beta", "true");
+    if (native && local.searchParams.get("beta") === "true") base.searchParams.set("beta", "true");
   }
   if (wire === "genai") {
     const match = /^\/v1(?:beta)?\/models\/[^/?#]+:(generateContent|streamGenerateContent|countTokens)$/.exec(path);
@@ -78,19 +79,19 @@ export function prepare(tool: Tool, p: Saved, req: Request, local: URL, path: st
   // Rebuild a minimal header set. Never copy login cookies, account IDs,
   // forwarding headers, proxy credentials, the local key or arbitrary queries.
   const headers = new Headers({ "Content-Type": "application/json", "Accept-Encoding": "identity",
-    Accept: req.headers.get("accept")?.includes("text/event-stream") ? "text/event-stream" : "application/json" });
+    Accept: (translatedStream ?? req.headers.get("accept")?.includes("text/event-stream")) ? "text/event-stream" : "application/json" });
   if (wire === "genai") {
     headers.set("x-goog-api-key", p.key);
     if (base.hostname !== "generativelanguage.googleapis.com") headers.set("authorization", "Bearer " + p.key);
   } else if (wire === "anthropic") {
     if (p.auth === "token") headers.set("authorization", "Bearer " + p.key);
     else headers.set("x-api-key", p.key);
-    headers.set("anthropic-version", req.headers.get("anthropic-version") ?? "2023-06-01");
-    const beta = req.headers.get("anthropic-beta");
+    headers.set("anthropic-version", (native && req.headers.get("anthropic-version")) || "2023-06-01");
+    const beta = native && req.headers.get("anthropic-beta");
     if (beta) headers.set("anthropic-beta", beta);
   } else {
     headers.set("authorization", "Bearer " + p.key);
-    const beta = req.headers.get("openai-beta");
+    const beta = native && req.headers.get("openai-beta");
     if (beta) headers.set("openai-beta", beta);
   }
   return { url: base, headers, billable };

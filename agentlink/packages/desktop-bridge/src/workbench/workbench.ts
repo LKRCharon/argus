@@ -1,6 +1,6 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import { relative, sep } from "node:path";
-import { check, action, tools, type Profile, type Resource, type Tool } from "./schema";
+import { check, action, compatible, tools, type Profile, type Resource, type Tool } from "./schema";
 import { digest, Edits, Vault, type State } from "./storage";
 import { identity, sync } from "./resources";
 import { active, gatewayProfile, same, scan, switchProvider } from "./providers";
@@ -8,6 +8,14 @@ import type { Roots } from "./formats";
 import { migration } from "./migration";
 
 const summary = (p: Profile) => ({ name: p.name, model: p.model, host: new URL(p.url).host, protocol: p.protocol });
+const native = (t: Tool, p: Profile) => (compatible[p.protocol] as Tool[]).includes(t);
+const defaultWire = { codex: "responses", claude: "anthropic", agy: "chat", dsh: "chat" } as const;
+const wireName = { responses: "Responses", anthropic: "Messages", chat: "Chat Completions", genai: "Gemini" };
+function translation(from: Profile["protocol"], to: Profile["protocol"]) {
+  if (from === to) return [];
+  return [wireName[from] + " → " + wireName[to] + " · 跨协议转换文本和函数工具。单次输出上限 8192 Token。",
+    "不传递私有推理内容、托管工具和服务端会话状态。图片、结构化输出、远程压缩等不兼容请求将被拒绝。"];
+}
 const warnings = {
   codex: "写入默认模型与 API 凭据。项目配置、环境变量和启动参数仍可能覆盖选择。",
   claude: "替换设置中的模型、端点与鉴权变量。请检查项目配置和外部环境变量。",
@@ -130,14 +138,19 @@ export class Workbench {
         const gateway = state.gateway ??= { port: this.gatewayPort, links: {} };
         check(gateway.port === this.gatewayPort && !gateway.links[a.tool], "请检查网关端口或已有接入。");
         check(!p.key.startsWith("argus-local-"), "不支持将本机网关作为上游。");
-        const b = gateway.links[a.tool] = { profile: p.id, protocol: p.protocol, model: p.model,
+        const protocol = native(a.tool, p) ? p.protocol : defaultWire[a.tool];
+        const alias = protocol === p.protocol ? p.model : a.tool === "codex" ? "gpt-5.4" :
+          a.tool === "claude" ? "claude-sonnet-4-6" : p.model;
+        const b = gateway.links[a.tool] = { profile: p.id, protocol, model: alias,
           token: "argus-local-" + randomBytes(32).toString("hex") };
         const local = gatewayProfile(a.tool, gateway.port, b);
         switchProvider(r, e, a.tool, local, true);
+        (state.attachments ??= {})[b.token] = e.snapshot();
         title = a.tool + " · 接入本机网关";
         notes.push(local.url + " → " + p.url + " · " + p.model,
           "仅首次接入需要工具重新加载配置。原生文件保存专用本机令牌。所有模型请求将使用所选上游模型。",
-          warnings[a.tool], "使用期间需要保持 Argus 运行。后续同协议切换无需重启，下一次请求会发往新供应商。");
+          warnings[a.tool], "使用期间请保持 Argus 运行。客户端显示的模型名 " + b.model + " 是固定别名。切换从下一次请求生效。",
+          ...translation(b.protocol, p.protocol));
         break;
       }
       case "gateway-unbind": {
@@ -146,6 +159,17 @@ export class Workbench {
         const p = state.profiles.find(p => p.id === b.profile);
         check(p && this.current(state, a.tool) === p.id, "工具配置已改变，无法安全写回。");
         delete gateway.links[a.tool];
+        if (!native(a.tool, p)) {
+          const originals = state.attachments?.[b.token];
+          check(originals?.length, "旧版接入没有独立的原文件备份。请先切到工具支持的直连协议，再恢复直连。");
+          for (const f of originals) {
+            check(digest(e.get(f.path)) === f.after, "原生文件已有改动。请先切到工具支持的直连协议，再恢复直连。");
+            e.set(f.path, f.before);
+          }
+          title = a.tool + " · 解除网关接入";
+          notes.push("此工具无法直连当前上游。恢复接入网关前的文件，撤销本机令牌。请重新加载工具。");
+          break;
+        }
         switchProvider(r, e, a.tool, p);
         title = a.tool + " · 恢复直连";
         notes.push("将当前配置的真实 API 密钥写回工具。旧的网关令牌立即停止接收新请求，请重新加载工具。", p.url + " · " + p.model);
@@ -158,11 +182,11 @@ export class Workbench {
         if (b) {
           check(this.gatewayPort === state.gateway?.port && this.current(state, a.tool) === b.profile,
             "本机网关未就绪或工具配置已改变，请重新检查。");
-          check(b.protocol === p.protocol, "热切换要求协议一致。更换协议请先恢复直连并重新接入。");
           check(b.profile !== p.id && !p.key.startsWith("argus-local-"), "已在使用该配置或目标不可用。");
           b.profile = p.id;
           title = a.tool + " · 热切换到 " + p.name;
-          notes.push(p.url + " · " + p.model, "不改动工具文件。在途请求继续由原供应商完成。后续请求和随附的上下文会发送给新供应商。");
+          notes.push(p.url + " · " + p.model, "不改动工具文件。在途请求继续由原供应商完成。后续请求和随附的上下文会发送给新供应商。",
+            ...translation(b.protocol, p.protocol));
           break;
         }
         switchProvider(r, e, a.tool, p);

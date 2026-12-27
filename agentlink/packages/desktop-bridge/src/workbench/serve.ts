@@ -40,9 +40,18 @@ export async function serve(desk: Workbench, fleet: Fleet | null, demo: boolean,
   const api = new LocalApi(desk, {
     activity,
     result: (t, id, status) => routes.observe(t, id, status),
-    invoke: demo ? async (_url, _init, p) => Response.json({
-      model: p.model, usage: { input_tokens: 1240, output_tokens: 320 },
-    }) : undefined,
+    invoke: demo ? async (_url, _init, p) => {
+      const text = p.model, usage = { input_tokens: 1240, output_tokens: 320 };
+      const reply = {
+        responses: { status: "completed", output: [{ type: "message", content: [{ type: "output_text", text }] }], usage },
+        anthropic: { type: "message", content: [{ type: "text", text }], stop_reason: "end_turn", usage },
+        chat: { choices: [{ message: { role: "assistant", content: text }, finish_reason: "stop" }],
+          usage: { prompt_tokens: 1240, completion_tokens: 320 } },
+        genai: { candidates: [{ content: { parts: [{ text }] }, finishReason: "STOP" }],
+          usageMetadata: { promptTokenCount: 1240, candidatesTokenCount: 320 } },
+      };
+      return Response.json({ model: p.model, ...reply[p.protocol] });
+    } : undefined,
   });
   const monitor = setInterval(() => { void routes.tick(); }, 2000);
   monitor.unref();
@@ -62,10 +71,15 @@ export async function serve(desk: Workbench, fleet: Fleet | null, demo: boolean,
         genai: "v1beta/models/demo:generateContent" }[b.protocol];
       const r = await fetch("http://127.0.0.1:" + api.status().port + "/" + t + "/" + suffix, {
         method: "POST", redirect: "error", headers: { Authorization: "Bearer " + b.token, "Content-Type": "application/json" },
-        body: JSON.stringify({ model: b.model, input: "demo" }),
+        body: JSON.stringify({ model: b.model, input: "demo", messages: [{ role: "user", content: "demo" }],
+          contents: [{ role: "user", parts: [{ text: "demo" }] }] }),
       });
       check(r.ok, r.status === 429 ? "此配置已达到本月请求上限。" : "演示请求失败。");
-      return { message: "演示请求已由 " + (await r.json() as { model: string }).model + " 完成" };
+      const v = await r.json() as any;
+      const model = v.output?.[0]?.content?.[0]?.text ?? v.content?.[0]?.text ??
+        v.choices?.[0]?.message?.content ?? v.candidates?.[0]?.content?.parts?.[0]?.text;
+      check(typeof model === "string", "演示响应不完整。");
+      return { message: "演示请求已由 " + model + " 完成" };
     }
     if (path === "stop-watch") return routes.stop(body.tool);
     if (demo && path === "outage") return routes.demoOutage(body.tool);
