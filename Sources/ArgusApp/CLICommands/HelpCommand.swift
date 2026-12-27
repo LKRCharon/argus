@@ -15,6 +15,9 @@ enum HelpCommand: CLISubcommand {
       argus session start <name> [--message <text>] [--json]
       argus session stop <name>
       argus session list [--json]
+      argus chatgpt demo                   (local read-only review, alias: c2c)
+      argus chatgpt setup -w <project> [--tunnel]
+      argus chatgpt status|unpair|stop -w <project>
       argus debug [agents] [--json]
       argus monitor                        (open the monitor window)
       argus help
