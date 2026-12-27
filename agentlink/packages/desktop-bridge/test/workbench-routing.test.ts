@@ -41,7 +41,7 @@ test("real HTTP catalog GET carries the expected credential only and never follo
     if (new URL(req.url).pathname === "/leak") { redirected++; return Response.json({}); }
     requests.push(req);
     if (req.headers.get("authorization") === "Bearer redirect")
-      return Response.redirect(srv.url.origin + "/leak");
+      return Response.redirect(new URL("/leak", req.url));
     return Response.json({ data: [{ id: sample.model }], models: [{ name: "models/" + sample.model }] });
   } });
   try {
@@ -129,6 +129,7 @@ test("stopping a running check invalidates its late result and no cross-protocol
 });
 test("manual checks are scoped to the requested IDs and never increment a watch", async () => {
   const { routes, calls } = await monitor(["network", "unavailable", "timeout"]);
+  await expect(routes.demoOutage("codex")).rejects.toThrow();
   const plan = routes.plan({ op: "measure", ids: [primary, primary] }, desk.state().revision);
   await plan.run();
   expect(calls()).toBe(3);

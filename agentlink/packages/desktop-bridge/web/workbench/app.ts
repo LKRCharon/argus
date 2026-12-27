@@ -2,7 +2,7 @@ import { Check, FileText, ShieldCheck, X } from "lucide";
 import type { Tool, Resource } from "../../src/workbench/schema";
 import type { Plan } from "../../src/workbench/workbench";
 import type { Machine } from "../../src/workbench/fleet";
-import { button, clients, devices, h, i, layout, names, pages, protocols, type Page, type State } from "./view";
+import { accepts, button, clients, devices, h, i, layout, names, pages, protocols, type Page, type State } from "./view";
 
 const app = document.querySelector<HTMLElement>("#app")!;
 const panel = document.querySelector<HTMLDialogElement>("#panel")!;
@@ -115,12 +115,33 @@ async function projects(name: string) {
   const rows = await api<{ id: string; name: string }[]>("projects", { device: id });
   target.innerHTML += rows.map(v => option(v.id, v.name + " · " + v.id.slice(0, 8))).join("");
 }
+function selection(rows: { id: string; name: string; host: string; model: string }[], limit: number) {
+  return `<div class="choiceList">${rows.map((row, n) => `<label class="tick choice">
+    <input type="checkbox" name="ids" value="${h(row.id)}" ${n < limit ? "checked" : ""}>
+    <span><b>${h(row.name)}</b><small>${h(row.host)} · ${h(row.model)}</small></span></label>`).join("")}</div>`;
+}
+function measureAll() {
+  const profiles = state.providers.filter(p => accepts[tool].includes(p.protocol));
+  if (!profiles.length) throw Error("请先导入兼容的供应商配置。");
+  dialog("批量测速", "<p>每次最多选择 12 份配置。在下一步核对请求地址。</p>" + selection(profiles, 12), "预览请求", "measure");
+}
+function chooseBackup() {
+  const primary = state.providers.find(p => p.id === state.active[tool]);
+  if (!primary) throw Error("请先设置主用配置。");
+  const backups = state.providers.filter(p => p.id !== primary.id && p.protocol === primary.protocol);
+  if (!backups.length) throw Error("需要添加另一份同协议配置，才能启用自动切换。");
+  dialog("设置备用供应商", `<div class="notice">${i(ShieldCheck)}${names[tool]} · 当前使用 ${h(primary.name)}</div>` +
+    field("备用配置", `<select required name="backup">${backups.map(p => option(p.id, [p.name, p.model, p.host].join(" · "))).join("")}</select>`) +
+    "<p>只在本次工作台服务运行期间生效。关闭原生窗口或退出终端服务后停止。</p>", "预览规则", "watch");
+}
 async function preview(action: unknown) {
   const p = await api<Preview>("plan", { action, revision: state.revision });
   const mode = { create: "新建", edit: "更新", read: "读取", delete: "移除" };
   dialog(p.title, `<div class="notice">${i(ShieldCheck)}检查以下变更，预览有效期 2 分钟</div>
     ${p.paths.map(row => `<div class="path">${i(FileText)}<code>${h(row.file)}</code><small>${mode[row.mode]}</small></div>`).join("")}
-    ${p.notes.map(n => `<p>${h(n)}</p>`).join("")}${input("id", "", p.id, 'type="hidden"')}`, "确认执行", "commit");
+    ${p.notes.map(n => `<p>${h(n)}</p>`).join("")}
+    ${p.choices ? selection(p.choices.map(v => ({ ...v, name: v.name + " · " + v.tool + " / " + v.protocol })), 100 - state.providers.length) : ""}
+    ${input("id", "", p.id, 'type="hidden"')}`, p.choices ? "导入所选" : "确认执行", "commit");
 }
 function parse(value: string) {
   try { return JSON.parse(value); } catch { throw Error("JSON 格式无效，请核对引号、括号和逗号。"); }
@@ -129,7 +150,7 @@ async function submit(form: HTMLFormElement) {
   const data = new FormData(form), value = (name: string) => String(data.get(name) ?? "");
   const op = form.dataset.form;
   if (op === "commit") {
-    const result = await api<Result>("commit", { id: value("id") });
+    const result = await api<Result>("commit", { id: value("id"), ids: data.getAll("ids") });
     panel.close();
     if (result.id) {
       receipt = result.id;
@@ -139,6 +160,10 @@ async function submit(form: HTMLFormElement) {
     if (result.workspace || result.id) dialog("操作回执", `<p>${h(result.message)}</p>
       <code>${h(result.workspace ?? result.id)}</code><small>${h(result.handoffKey)}</small>`);
     else tell(result.message);
+  } else if (op === "measure") {
+    await preview({ op, ids: data.getAll("ids") });
+  } else if (op === "watch") {
+    await preview({ op, tool, primary: state.active[tool], backup: value("backup") });
   } else if (op === "batch" || op === "add") {
     await preview({ op: "import", profiles: op === "batch" ? parse(value("profiles")) : [Object.fromEntries(data)] });
   } else if (op === "sync") {
@@ -188,6 +213,15 @@ async function click(act: string, id: string) {
     }
     case "switch": return preview({ op: act, tool, id });
     case "scan": return preview({ op: act, tool });
+    case "migrate": return preview({ op: act });
+    case "measure": return preview({ op: act, ids: [id] });
+    case "measure-all": return measureAll();
+    case "watch": return chooseBackup();
+    case "outage": case "stop-watch": {
+      const result = await api<Result>(act, { tool });
+      await refresh();
+      return tell(result.message);
+    }
     case "forget": case "restore": return preview({ op: act, id });
     case "dispatch": case "handoff": return tasks(act === "handoff");
     case "receipt": return tell((await api<Result>("receipt", { id: receipt })).message);
@@ -213,4 +247,16 @@ app.addEventListener("input", e => {
   document.getElementById("noMatch")!.hidden = !rows.length || rows.some(r => !r.hidden);
 });
 window.setInterval(() => { if (page === "fleet" && !document.hidden && !panel.open) void fleetStatus(); }, 30000);
+window.setInterval(() => {
+  if (busy || !state?.policies.some(w => w.status === "watching") || document.hidden || panel.open) return;
+  if (page === "providers" && document.activeElement?.id === "query") return;
+  void work(async () => {
+    const next = await api<State>("state");
+    if (JSON.stringify(state.policies) === JSON.stringify(next.policies)) return;
+    state = next;
+    draw();
+    const changed = next.policies.find(w => w.status !== "watching");
+    if (changed) tell(changed.detail);
+  });
+}, 10000);
 void work(refresh);

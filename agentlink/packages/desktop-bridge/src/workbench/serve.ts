@@ -46,6 +46,7 @@ export async function serve(desk: Workbench, fleet: Fleet | null, demo: boolean,
     purge();
     if (path === "state") return { ...desk.state(), ...routes.status(), demo, fleet: !!fleet, fleetError };
     if (path === "stop-watch") return routes.stop(body.tool);
+    if (demo && path === "outage") return routes.demoOutage(body.tool);
     if (path === "edit") return desk.edit(body.id);
     if (path === "commit") {
       const intent = pending.get(body.id);

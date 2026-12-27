@@ -1,19 +1,21 @@
 import {
   Activity, ArrowDownToLine, ArrowRight, ArrowUpRight, Blocks, BookOpenText, Check, ChevronRight, CircleAlert,
   Command, Cpu, FileCode2, FileText, FolderSync, HardDrive, History, KeyRound, Layers, LockKeyhole, Monitor,
-  Network, Pencil, Plus, RefreshCw, RotateCcw, Search, Server, ShieldCheck, Terminal, Trash2, X, Zap,
+  Network, Pencil, Plus, RefreshCw, RotateCcw, Search, Server, ShieldCheck, Terminal, Trash2, Gauge, Zap,
 } from "lucide";
 import type { Machine } from "../../src/workbench/fleet";
 import type { Tool } from "../../src/workbench/schema";
 import type { Workbench } from "../../src/workbench/workbench";
+import type { Routing } from "../../src/workbench/routing";
 
-export type State = ReturnType<Workbench["state"]> & { demo: boolean; fleet: boolean; fleetError: boolean };
+export type State = ReturnType<Workbench["state"]> & ReturnType<Routing["status"]> & { demo: boolean; fleet: boolean; fleetError: boolean };
 export const names = { codex: "Codex", claude: "Claude Code", agy: "Antigravity", dsh: "DeepSeek Harness" };
 export const clients = Object.keys(names) as Tool[];
 export const protocols = { responses: "Responses", anthropic: "Messages", chat: "Chat Completions", genai: "Gemini" };
-const accepts = { codex: ["responses"], claude: ["anthropic"], agy: ["genai", "chat"], dsh: ["chat", "responses", "anthropic"] };
+export const accepts = { codex: ["responses"], claude: ["anthropic"], agy: ["genai", "chat"], dsh: ["chat", "responses", "anthropic"] };
 export const pages = {
   providers: ["供应商", Layers], mcp: ["MCP 服务", Blocks], skill: ["Skills", FileCode2],
+  routing: ["测速与切换", Gauge],
   prompt: ["提示词", BookOpenText], fleet: ["执行设备", Network], history: ["备份与回滚", History],
 } as const;
 export type Page = keyof typeof pages;
@@ -37,11 +39,12 @@ export const date = (when: number | string) => new Date(when).toLocaleString("zh
 });
 
 function navigation(page: Page, s: State) {
-  const groups: [string, Page[]][] = [["工作台", ["providers", "fleet"]], ["共享资源", ["mcp", "skill", "prompt"]], ["本机", ["history"]]];
+  const groups: [string, Page[]][] = [["工作台", ["providers", "routing", "fleet"]], ["共享资源", ["mcp", "skill", "prompt"]], ["本机", ["history"]]];
   return `<aside><div class="brand"><img width="34" height="34" src="/icon.png" alt="">Argus<small>LOCAL</small></div>
     <nav>${groups.map(([name, items]) => `<span class="eyebrow">${name}</span>${items.map(k => {
       const [title, icon] = pages[k];
       const count = k === "history" ? s.history.length : k === "providers" ? s.providers.length :
+        k === "routing" ? s.policies.filter(v => v.status === "watching").length :
         k === "fleet" ? null : s.resources.filter(v => v.kind === k).length;
       return `<button data-act="nav" data-id="${k}" aria-current="${k === page ? "page" : "false"}">${i(icon)}${title}${count ? `<small>${count}</small>` : ""}</button>`;
     }).join("")}`).join("")}</nav>
@@ -55,6 +58,11 @@ function orbit() {
       `<ellipse rx="${69 + k * 3.1}" ry="${26 + k * 2}" transform="rotate(${k * 3.3 - 55})" opacity="${.82 - k * .016}"/>`).join("")}
     <ellipse rx="183" ry="53" opacity=".32"/><circle cx="183" r="4" fill="#bff5ff"/>
     <circle cx="0" cy="0" r="13" stroke="#b4e6ff" stroke-width="1.25"/><circle r="5" fill="#cff7ff"/></g></svg>`;
+}
+
+function picker(s: State, t: Tool) {
+  return `<div class="tools" role="group" aria-label="选择编程工具">${clients.map(k =>
+    `<button data-act="tool" data-id="${k}" aria-pressed="${k === t}">${mark(k)}<span>${names[k]}<small>${h(s.providers.find(v => v.id === s.active[k])?.name ?? (s.active[k] === "error" ? "待检查" : "未关联"))}</small></span></button>`).join("")}</div>`;
 }
 
 function providers(s: State, t: Tool, all: boolean) {
@@ -72,8 +80,7 @@ function providers(s: State, t: Tool, all: boolean) {
         button("switch", "切换", ArrowRight, "swap", v.id) : '<small>不兼容</small>'}
         ${used.length ? `<span class="icon muted" title="${used.map(k => names[k]).join(" · ")}">${i(LockKeyhole)}</span>` : button("forget", "移除", Trash2, "icon quiet danger", v.id)}</div></div>`;
   }).join("");
-  return `<div class="tools" role="group" aria-label="选择编程工具">${clients.map(k =>
-    `<button data-act="tool" data-id="${k}" aria-pressed="${k === t}">${mark(k)}<span>${names[k]}<small>${h(profile(k)?.name ?? (s.active[k] === "error" ? "待检查" : "未关联"))}</small></span></button>`).join("")}</div>
+  return `${picker(s, t)}
     <section class="hero">${orbit()}<div class="heroContent">
       <div class="kicker"><b class="dot ${p ? "" : "off"}"></b>${names[t]}<span> / </span>${t === "dsh" ? "Argus 供应商" : "默认配置"}</div>
       <h2>${h(p?.name ?? (warning ? "需要检查配置" : "关联第一份 API 配置"))}</h2>
@@ -87,6 +94,36 @@ function providers(s: State, t: Tool, all: boolean) {
     <div class="sheet">${rows || blank(KeyRound, "还没有兼容的配置", "此工具可用 " + accepts[t].map(k => protocols[k as keyof typeof protocols]).join(" / "),
       button("add", "添加供应商", Plus))}<p id="noMatch" hidden>没有匹配的配置</p></div>
     <p class="hint">${i(ShieldCheck)}按本机文件识别。切换前自动备份，已运行的会话可能需要重启。${t === "dsh" ? "请在 DSH 内选中模型。" : ""}</p>`;
+}
+
+function routing(s: State, t: Tool) {
+  const policy = s.policies.find(w => w.tool === t);
+  const primary = s.providers.find(p => p.id === s.active[t]);
+  const compatible = s.providers.filter(p => accepts[t].includes(p.protocol));
+  const backup = compatible.find(p => p.id === policy?.backup);
+  const watching = policy?.status === "watching";
+  const labels = { ready: "已列出模型", unlisted: "未列出模型", denied: "鉴权失败", limited: "请求受限",
+    network: "连接失败", timeout: "超时", unsupported: "列表不可用", unavailable: "服务异常" };
+  const read = (id: string) => s.readings.find(v => v.id === id);
+  const rows = compatible.map(p => {
+    const r = read(p.id);
+    return `<div class="row speed"><span class="avatar tone${p.name.charCodeAt(0) % 5}">${h(p.name[0].toUpperCase())}</span>
+      <div class="label"><strong>${h(p.name)}</strong><small>${h(p.model)}</small></div>
+      <div class="response ${r?.status === "ready" ? "good" : ""}">${r ? `<strong>${labels[r.status]}</strong><small>${date(r.at)}${r.http ? " · HTTP " + r.http : ""}</small>` : "<small>尚未检测</small>"}</div>
+      <div class="timing">${r ? `<strong>${r.ms} <small>ms</small></strong>` : "—"}</div>
+      ${button("measure", "测速", Activity, "swap", p.id)}</div>`;
+  }).join("");
+  const status = policy ? { watching: "监测中", paused: "已暂停", switched: "已切换" }[policy.status] : "未启用";
+  return picker(s, t) + `<div class="sheet route">
+    <div class="routeHeading"><h2>自动故障切换</h2><span class="chip ${watching ? "" : "idle"}">${status}</span>
+    <div class="spacer"></div>${watching && s.demo ? button("outage", "模拟故障") : ""}
+    ${watching ? button("stop-watch", "停止监测") : primary ? button("watch", "设置备用", ShieldCheck) : button("nav", "配置供应商", Plus, "", "providers")}</div>
+    <div class="pair"><div><small>当前配置</small><b>${h(primary?.name || "未关联")}</b><code>${h(primary?.model ?? "—")}</code></div>
+      ${i(ArrowRight)}<div><small>备用配置</small><b>${watching ? h(backup?.name) : "未指定"}</b><code>${watching ? h(backup?.model) : "—"}</code></div></div>
+    <p>${policy ? h(policy.detail) : "每分钟检查一次。主用连续失败 3 次且备用模型可用时，自动备份并切换一次。"}${watching ? `<span>连续失败 ${policy!.failures} 次</span>` : ""}</p>
+    </div><div class="sectionTitle"><h2>模型列表响应时间</h2></div>
+    <div class="sheet">${rows || blank(Gauge, "尚无可测速的供应商", "请先导入兼容配置。", button("nav", "前往供应商", ArrowRight, "", "providers"))}</div>
+    <p class="hint">${i(ShieldCheck)}读取模型目录，不发送聊天内容。这里的耗时不能代表首字延迟或生成速度。</p>`;
 }
 
 function resources(page: "mcp" | "skill" | "prompt", s: State) {
@@ -126,7 +163,8 @@ function fleet(s: State) {
 
 export function layout(page: Page, s: State, t: Tool, all: boolean) {
   const section = pages[page][0];
-  const actions = page === "providers" ? button("add", "添加供应商", Plus, "primary") :
+  const actions = page === "providers" ? `<div class="actions">${button("migrate", "从 CC Switch 导入", ArrowDownToLine)}${button("add", "添加供应商", Plus, "primary")}</div>` :
+    page === "routing" ? button("measure-all", "批量测速", Activity, "primary") :
     page === "history" ? "" : page === "fleet" ? s.fleet ? button("dispatch", "派发任务", ArrowUpRight, "primary") : "" :
     button("new", "新建" + section, Plus, "primary");
   return navigation(page, s) + `<main><div class="top">${i(HardDrive)}本机工作台${i(ChevronRight)}<b>${section}</b>
@@ -134,5 +172,5 @@ export function layout(page: Page, s: State, t: Tool, all: boolean) {
     ${button("refresh", "刷新", RefreshCw, "icon quiet")}</div>
     <div class="content"><div class="title"><h1>${section}</h1>${actions}</div>
     ${page === "providers" ? providers(s, t, all) : page === "history" ? history(s) :
-      page === "fleet" ? fleet(s) : resources(page, s)}</div></main>`;
+      page === "routing" ? routing(s, t) : page === "fleet" ? fleet(s) : resources(page, s)}</div></main>`;
 }

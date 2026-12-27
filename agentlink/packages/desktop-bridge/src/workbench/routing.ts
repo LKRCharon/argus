@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { catalog, formatSample, measure, type Reading, type Probe } from "./health";
+import { catalog, demoProbe, formatSample, measure, type Reading, type Probe } from "./health";
 import { check, tool, type Tool, type Saved } from "./schema";
 import type { Plan, Workbench } from "./workbench";
 
@@ -60,7 +60,7 @@ export class Routing {
     this.samples.set(sample.id, sample);
     if (this.samples.size > 100) this.samples.delete(this.samples.keys().next().value!);
   }
-  private async poll(w: Watch) {
+  private async poll(w: Watch, simulate = false) {
     const policy = w.policy;
     if (w.busy || !this.current(w) || policy.nextAt > this.clock()) return;
     w.busy = true;
@@ -70,6 +70,7 @@ export class Routing {
       const primary = profiles.find(p => p.id === policy.primary)!;
       const backup = profiles.find(p => p.id === policy.backup)!;
       const [a, b] = await Promise.all([this.probe(primary, w.cancel.signal), this.probe(backup, w.cancel.signal)]);
+      if (simulate && this.probe === demoProbe) Object.assign(a, { status: "unavailable", http: 503 });
       if (!this.fresh(w)) return;
       this.record(a);
       this.record(b);
@@ -89,6 +90,16 @@ export class Routing {
     }
   }
   async tick() { await Promise.all([...this.watchers.values()].map(w => this.poll(w))); }
+
+  async demoOutage(input: unknown) {
+    const w = this.watchers.get(tool.parse(input));
+    check(this.probe === demoProbe && w && this.current(w) && !w.busy, "仅支持已启用监测的演示配置。");
+    for (let n = 0; n < 3 && this.current(w); n++) {
+      w.policy.nextAt = 0;
+      await this.poll(w, true);
+    }
+    return { message: w.policy.detail };
+  }
 
   plan(input: unknown, revision: unknown): Plan {
     const { state, revision: version } = this.desk.vault.load();
