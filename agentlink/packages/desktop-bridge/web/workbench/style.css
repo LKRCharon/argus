@@ -210,3 +210,38 @@ input[type=checkbox] { width: 15px; height: 15px; accent-color: var(--accent) }
   #toast { width: max-content }
 }
 @media (prefers-reduced-motion: reduce) { button { transition: none } }
+.actions, .routeHeading, .pair { display: flex; align-items: center; gap: 10px }
+.route { padding: 21px 23px; margin-top: 20px }
+.chip.idle { color: var(--muted); background: #edeff5 }
+.pair { display: grid; grid-template-columns: minmax(0,1fr) 20px minmax(0,1fr); gap: 16px; margin: 18px 0 14px }
+.pair > div { background: var(--bg); border: 1px solid var(--line); border-radius: 11px; padding: 15px 18px; min-width: 0 }
+.pair > div:first-child { background: #f5f5ff; border-color: #e3e4fd }
+.pair b, .pair code { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
+.pair b { font-size: 17px; margin: 5px 0 2px }
+.pair code, .pair > .ico, .route p { color: var(--muted) }
+.route p, .response strong { font-size: 12px }
+.route p span { margin-left: 1em; color: var(--accent); white-space: nowrap }
+.response { flex: .7; min-width: 0; color: var(--muted) }
+.response.good { color: var(--ok) }
+.timing { width: 85px; font-variant-numeric: tabular-nums; color: var(--text) }
+.timing small { display: inline }
+.choiceList { display: grid; gap: 6px }
+.choice { border: 1px solid var(--line); border-radius: 10px; padding: 10px; cursor: pointer; overflow-wrap: anywhere }
+.choice:hover { background: var(--bg) }
+.choice input { flex: none }
+.choice span { min-width: 0 }
+@media (max-width: 690px) {
+  .title, .routeHeading { flex-wrap: wrap }
+  .actions { gap: 6px; flex-wrap: wrap }
+  .actions button, .routeHeading button { font-size: 12px; padding-inline: 9px }
+  .route { padding: 15px }
+  .pair { gap: 6px; grid-template-columns: minmax(0,1fr) 16px minmax(0,1fr) }
+  .pair > div { padding: 10px }
+  .pair b { font-size: 14px }
+  .speed { display: grid; grid-template-columns: minmax(0,1fr) 58px 70px }
+  .speed .avatar { display: none }
+  .speed .label { grid-column: 1/3 }
+  .speed .swap { grid-area: 1/3 }
+  .speed .response { grid-column: 1/3 }
+  .speed .timing { width: auto; text-align: right }
+}

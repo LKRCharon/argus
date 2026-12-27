@@ -35,9 +35,15 @@ bun run workbench:demo
 ```
 
 Open the private loopback URL printed in your terminal. The demo uses a
-temporary home and simulated devices. For your real files, stop the demo and
-run `bun run workbench`. Check the [configuration and recovery guide](agentlink/packages/desktop-bridge/docs/workbench.md)
-before writing API keys. The phone retains its separate permissions.
+temporary home and simulated providers and devices. Try importing selected
+profiles from its sample CC Switch database, set a standby for Codex, then
+simulate an outage and roll back the change.
+
+For real settings, stop the demo and run `bun run workbench`. On macOS,
+build Argus after installing the agentlink dependencies to get a dedicated
+**API Workbench** window from the menu bar. Read the
+[configuration and recovery guide](agentlink/packages/desktop-bridge/docs/workbench.md)
+before enabling background checks. The phone retains separate permissions.
 
 ## Try a two-round code review
 

@@ -41,6 +41,21 @@ test("loopback UI isolates browser origins, protects keys and consumes plans exa
       action: { op: "import", profiles: [{ key: "PRIVATE_FIXTURE" }] } });
     expect(error.status).toBe(409);
     expect(await error.text()).not.toContain("PRIVATE_FIXTURE");
+    const plan = async (action: unknown) => await (await call("plan", { action, revision: desk.state().revision })).json() as {
+      id: string; choices: { id: string }[];
+    };
+    const migrate = await plan({ op: "migrate" });
+    expect(migrate.choices.length).toBe(2);
+    expect(JSON.stringify(migrate)).not.toContain("demo-migration-only");
+    expect((await call("commit", { id: migrate.id, ids: [migrate.choices[0].id] })).status).toBe(200);
+    expect(desk.state().providers.length).toBe(9);
+    const watch = await plan({ op: "watch", tool: "codex", primary: data.providers[4].id, backup: data.providers[0].id });
+    expect((await call("commit", { id: watch.id })).status).toBe(200);
+    expect((await call("outage", { tool: "codex" })).status).toBe(200);
+    expect(desk.state().active.codex).toBe(data.providers[0].id);
+    const restore = await plan({ op: "restore", id: desk.state().history[0].id });
+    expect((await call("commit", { id: restore.id })).status).toBe(200);
+    expect(desk.state().active.codex).toBe(data.providers[4].id);
   } finally {
     server.stop();
     rmSync(home, { recursive: true, force: true });

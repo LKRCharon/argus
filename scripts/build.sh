@@ -98,7 +98,7 @@ echo "==> Compiling app"
 # ADR-0037 S1 — link the shim .o, import its clean header as the Swift bridging
 # header, and pin -framework CoreGraphics (the shim's mirror/reconfig calls).
 swiftc -O -target "$TARGET" \
-    -framework AppKit -framework Foundation -framework ServiceManagement -framework IOKit \
+    -framework AppKit -framework Foundation -framework ServiceManagement -framework IOKit -framework WebKit \
     -framework CoreGraphics \
     -framework SwiftUI -framework Charts \
     -import-objc-header "$ROOT/Sources/ArgusApp/VirtualDisplayShim.h" \
@@ -114,6 +114,14 @@ cp "$ROOT/Resources/App-Info.plist" "$APP/Contents/Info.plist"
 cp "$ROOT/Resources/com.kairong.argus.helper.plist" \
     "$LD_DIR/com.kairong.argus.helper.plist"
 printf 'APPL????' > "$APP/Contents/PkgInfo"
+
+# Keep the standalone keep-awake build available without the optional Bun
+# toolchain. When installed, bundle the workbench before signing the app.
+if command -v bun >/dev/null && [[ -d "$ROOT/agentlink/packages/desktop-bridge/node_modules/lucide" ]]; then
+    (cd "$ROOT/agentlink" && bun run workbench:bundle "$RES_DIR/Workbench")
+else
+    echo "    (note: API Workbench omitted. Install Bun and agentlink dependencies to include it.)"
+fi
 
 # Menu bar status glyphs (clam art): 3 states (off/bolt/remote) x 2 themes
 # (light/dark). MenuBarController picks the variant per state and the Menu Bar

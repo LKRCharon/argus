@@ -47,6 +47,7 @@ export const resource = z.discriminatedUnion("kind", [
 ]);
 export type Resource = z.infer<typeof resource>;
 export const action = z.discriminatedUnion("op", [
+  z.object({ op: z.literal("migrate") }).strict(),
   z.object({ op: z.literal("import"), profiles: z.array(provider).min(1).max(32) }).strict(),
   z.object({ op: z.literal("scan"), tool }).strict(),
   z.object({ op: z.literal("switch"), tool, id: z.string().uuid() }).strict(),

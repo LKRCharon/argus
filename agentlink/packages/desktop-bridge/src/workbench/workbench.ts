@@ -5,6 +5,7 @@ import { digest, Edits, Vault } from "./storage";
 import { identity, sync } from "./resources";
 import { active, same, scan, switchProvider } from "./providers";
 import type { Roots } from "./formats";
+import { migration } from "./migration";
 
 const summary = (p: Profile) => ({ name: p.name, model: p.model, host: new URL(p.url).host, protocol: p.protocol });
 const warnings = {
@@ -17,12 +18,13 @@ export interface Plan {
   title: string;
   paths: { file: string; mode: "create" | "edit" | "delete" | "read" }[];
   notes: string[];
-  run: () => unknown;
+  choices?: ReturnType<typeof migration>["choices"];
+  run: (ids?: unknown) => unknown;
 }
 
 export class Workbench {
   readonly vault: Vault;
-  constructor(readonly roots: Roots) {
+  constructor(readonly roots: Roots, private readonly ccDatabase?: string) {
     this.vault = new Vault(roots.home);
     this.vault.recover();
   }
@@ -53,6 +55,19 @@ export class Workbench {
     const e = new Edits(), notes: string[] = [], r = this.roots;
     let title: string;
     switch (a.op) {
+      case "migrate": {
+        const source = migration(r.home, this.ccDatabase, state.profiles);
+        const title = "从 CC Switch 导入";
+        return {
+          title, choices: source.choices, paths: [{ file: this.ccDatabase ? "ARGUS_CC_SWITCH_DB" : "~/.cc-switch/cc-switch.db", mode: "read" }],
+          notes: ["仅将选中的 API 配置保存到本机。保留 CC Switch 数据和现有工具设置。", ...source.notes],
+          run: (ids) => {
+            const items = source.selected(ids);
+            this.vault.commit(revision, { ...state, profiles: [...state.profiles, ...items] }, e, title, false, false);
+            return { message: "已从 CC Switch 导入 " + items.length + " 份配置" };
+          },
+        };
+      }
       case "scan":
       case "import": {
         const list = a.op === "scan" ? scan(r, e, a.tool) : a.profiles;

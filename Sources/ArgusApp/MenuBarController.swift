@@ -207,6 +207,11 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         monitor.target = self
         menu.addItem(monitor)
 
+        let workbench = NSMenuItem(title: NSL("menu.workbench", "API Workbench…"),
+                                   action: #selector(openWorkbenchTapped), keyEquivalent: "j")
+        workbench.target = self
+        menu.addItem(workbench)
+
         menu.addItem(.separator())
 
         // 4. Settings…
@@ -629,6 +634,10 @@ final class MenuBarController: NSObject, NSMenuDelegate {
 
     @objc private func openMonitorTapped() {
         onOpenMonitor()
+    }
+
+    @MainActor @objc private func openWorkbenchTapped() {
+        WorkbenchWindow.shared.open()
     }
 
     /// Backlog #8 — blank all displays (built-in + external) while the Mac keeps

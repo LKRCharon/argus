@@ -1,7 +1,24 @@
 import type { Workbench } from "./workbench";
 import { Fleet } from "./fleet";
+import { Database } from "bun:sqlite";
+import { join } from "node:path";
+import { mkdirSync } from "node:fs";
 
 export function seed(desk: Workbench) {
+  const cc = join(desk.roots.home, ".cc-switch");
+  mkdirSync(cc, { mode: 0o700 });
+  const db = new Database(join(cc, "cc-switch.db"), { create: true });
+  try {
+    db.exec("CREATE TABLE providers (id TEXT, app_type TEXT, name TEXT, settings_config TEXT)");
+    using insert = db.prepare("INSERT INTO providers VALUES (?, ?, ?, ?)");
+    insert.run("a", "codex", "North Studio", JSON.stringify({
+      auth: { OPENAI_API_KEY: "demo-migration-only" },
+      config: 'model_provider="north"\nmodel="gpt-5.4"\n[model_providers.north]\nbase_url="https://north.example.org/v1"',
+    }));
+    insert.run("b", "claude", "Team Gateway", JSON.stringify({ env: { ANTHROPIC_BASE_URL: "https://team.example.org",
+      ANTHROPIC_AUTH_TOKEN: "demo-team-only", ANTHROPIC_MODEL: "claude-sonnet-4-6" } }));
+    insert.run("c", "claude", "Login", "{}");
+  } finally { db.close(true); }
   const definitions = [
     ["OpenAI", "responses", "api.openai.com/v1", "gpt-5.4"],
     ["Anthropic", "anthropic", "api.anthropic.com", "claude-sonnet-4-6"],
