@@ -16,6 +16,8 @@
   background: var(--bg);
 }
 * { box-sizing: border-box }
+.scope + .scope { margin-top: 14px }
+.scope .pair small, .scope .pair code { white-space: normal; overflow-wrap: anywhere; user-select: text }
 body, p, h1, h2 { margin: 0 }
 button, input, select, textarea { font: inherit; color: inherit }
 button, .icon, .chip, .filter, .top, .kicker, .sectionTitle, .title, .brand, .foot, .row, .end, .path,

@@ -8,6 +8,13 @@ Open the full URL from your terminal on the same computer. Keep the URL private,
 the tab and stop the process with Ctrl+C when finished. The UI is in Chinese.
 The demo never contacts providers or starts coding agents.
 
+**Concurrent terminals** — In 项目与会话, create a named session for each
+independent terminal, or a project route for an absolute local directory.
+From your project run `bun --no-env-file /path/to/argus/agentlink/scripts/workbench-run.ts codex --session review`.
+Omit `--session review` to use the nearest configured ancestor. Pass client options
+after `--`. No match stops the launch. Workbench must stay open. See below for
+profile isolation and client-specific limitations.
+
 On macOS, install the Bun dependencies **before** building Argus. The app
 then bundles the UI and server, with Bun required at runtime. Select **API
 Workbench** in the menu bar. Closing the window keeps the service available
@@ -138,6 +145,21 @@ bun run workbench:verify --tool-turn
 - 备用目录未列出目标模型时保留主用。未遍历分页，列表不全时也不会切换。网络恢复后不会自动切回。
 - 可随时停止监测。工作台配置版本或主用供应商改变后规则会暂停。提交时如果原生内容偏离预览，工作台拒绝覆盖。一次切换后监测结束，可在历史中回滚。需要继续监测时重新启用。
 - 只在 `bun run workbench:demo` 的隔离环境提供「模拟故障」，可立即演练三次 503 和完整回滚，不调用供应商。
+
+### 项目与会话
+
+在「项目与会话」中分别建立 `review` 和 `write`，选不同供应商。两个终端分别运行下方命令。
+
+```sh
+bun --no-env-file /path/to/argus/agentlink/scripts/workbench-run.ts codex --session review
+bun --no-env-file /path/to/argus/agentlink/scripts/workbench-run.ts codex --session write
+```
+
+填写已有目录创建项目路由后，从该目录或其子目录运行同一命令，省略 `--session 名称`。按启动时实际目录匹配，嵌套项目优先。显式会话优先于目录，匹配失败会退出。客户端参数放在 `--` 之后，不要用参数改写工作目录或连接配置。也可把工具替换为 `claude`、`agy` 或 `dsh`。DSH 建议使用 `-- --profile headless` 或 ACP，图形界面需要选择 Argus 模型。
+
+同一路由共享独立的客户端配置目录 `~/.agentlink/workbench/instances/<id>`、本机令牌和切换操作。启动器不会复制全局历史、登录信息或共享资源。agy 子进程的 HOME 也会变化。仅在可信项目中使用，客户端仍可读取项目设置并执行本地程序。此功能隔离路由，不提供系统沙箱。直接启动的工具不受影响。自动备用规则仅针对默认路由。撤销会让令牌失效，回滚可重新启用。关闭客户端后可自行清理不用的独立目录。
+
+可选验证命令 `bun run workbench:verify --scoped --cross` 会在临时目录用已安装的四个真实 CLI 连接回环模拟服务，不需要付费密钥。
 
 ### 供应商
 

@@ -28,7 +28,8 @@ export type Profile = z.infer<typeof provider>;
 export type Saved = Profile & { id: string };
 
 export type Binding = { profile: string; protocol: Profile["protocol"]; model: string; token: string };
-export type GatewaySettings = { port: number; links: Partial<Record<Tool, Binding>> };
+export type Scope = { id: string; tool: Tool; name: string; project?: string; link: Binding };
+export type GatewaySettings = { port: number; links: Partial<Record<Tool, Binding>>; scopes?: Scope[] };
 export const pricing = z.object({
   input: z.number().finite().min(0).max(1_000_000).nullable(),
   output: z.number().finite().min(0).max(1_000_000).nullable(),
@@ -56,6 +57,10 @@ export const resource = z.discriminatedUnion("kind", [
 ]);
 export type Resource = z.infer<typeof resource>;
 export const action = z.discriminatedUnion("op", [
+  z.object({ op: z.literal("scope-create"), tool, name: slug, id: z.string().uuid(),
+    project: z.string().trim().min(1).max(2048).regex(/^[^\x00-\x1f]+$/).optional() }).strict(),
+  z.object({ op: z.literal("scope-switch"), scope: z.string().uuid(), id: z.string().uuid() }).strict(),
+  z.object({ op: z.literal("scope-delete"), scope: z.string().uuid() }).strict(),
   z.object({ op: z.literal("gateway-bind"), tool, id: z.string().uuid() }).strict(),
   z.object({ op: z.literal("gateway-unbind"), tool }).strict(),
   z.object({ op: z.literal("pricing"), id: z.string().uuid(), rates: pricing }).strict(),

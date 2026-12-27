@@ -20,6 +20,7 @@ export const pages = {
   providers: ["供应商", Layers], mcp: ["MCP 服务", Blocks], skill: ["Skills", FileCode2],
   routing: ["测速与切换", Gauge],
   gateway: ["API 网关", Router],
+  scopes: ["项目与会话", Terminal],
   prompt: ["提示词", BookOpenText], fleet: ["执行设备", Network], history: ["备份与回滚", History],
 } as const;
 export type Page = keyof typeof pages;
@@ -43,12 +44,13 @@ export const date = (when: number | string) => new Date(when).toLocaleString("zh
 });
 
 function navigation(page: Page, s: State) {
-  const groups: [string, Page[]][] = [["工作台", ["providers", "gateway", "routing", "fleet"]], ["共享资源", ["mcp", "skill", "prompt"]], ["本机", ["history"]]];
+  const groups: [string, Page[]][] = [["工作台", ["providers", "gateway", "scopes", "routing", "fleet"]], ["共享资源", ["mcp", "skill", "prompt"]], ["本机", ["history"]]];
   return `<aside><div class="brand"><img width="34" height="34" src="/icon.png" alt="">Argus<small>LOCAL</small></div>
     <nav>${groups.map(([name, items]) => `<span class="eyebrow">${name}</span>${items.map(k => {
       const [title, icon] = pages[k];
       const count = k === "history" ? s.history.length : k === "providers" ? s.providers.length :
         k === "gateway" ? Object.keys(s.links).length :
+        k === "scopes" ? s.scopes.length :
         k === "routing" ? s.policies.filter(v => v.status === "watching").length :
         k === "fleet" ? null : s.resources.filter(v => v.kind === k).length;
       return `<button data-act="nav" data-id="${k}" aria-current="${k === page ? "page" : "false"}">${i(icon)}${title}${count ? `<small>${count}</small>` : ""}</button>`;
@@ -103,6 +105,27 @@ function providers(s: State, t: Tool, all: boolean) {
       button("add", "添加供应商", Plus))}<p id="noMatch" hidden>没有匹配的配置</p></div>
     <p class="hint">${i(ShieldCheck)}${link ? "下一次请求使用新上游，已开始的回复继续完成。" :
       "直连切换后可能需要重启。接入 API 网关后可热切换。" + (t === "dsh" ? "请在 DSH 内选中模型。" : "")}</p>`;
+}
+
+function scopes(s: State, t: Tool) {
+  const rows = s.scopes.filter(v => v.tool === t).map(v => {
+    const p = s.providers.find(p => p.id === v.profile), live = s.gateway.scoped[v.id];
+    const command = "argus-preview run " + t + (v.project ? "" : " --session " + v.name);
+    return `<div class="sheet route scope">
+      <div class="routeHeading"><h2>${h(v.name)}</h2><span class="chip">${v.project ? "项目" : "会话"}</span>
+        <div class="spacer"></div>${s.demo ? button("gateway-demo", "模拟请求", Zap, "", v.id) : ""}
+        ${button("scope-switch", "热切换", ArrowRight, "swap", v.id)}${button("scope-delete", "撤销", Trash2, "icon quiet", v.id)}</div>
+      <div class="pair"><div><small>${h(v.project ?? names[t])}</small><b>${protocols[v.protocol]}</b>
+        <code>${h(command)}</code></div>${i(ArrowRight)}<div><small>${p ? protocols[p.protocol] : ""}</small>
+        <b>${h(p?.name)}</b><code>${h(p?.model)}</code></div></div>
+      <div class="pulse">${i(Activity)}<b>${live?.active ?? 0}</b> 进行中 <span>本次服务 ${live?.requests ?? 0} 次</span>
+        <span>${live?.last ? "HTTP " + live.status + " · " + date(live.last) : "等待首次请求"}</span></div></div>`;
+  }).join("");
+  return picker(s, t) + `<div class="sectionTitle"><h2>${names[t]} 独立路由</h2></div>` +
+    (rows || `<div class="sheet">${blank(Terminal, "在两个终端使用不同模型", "为项目指定目录，或为每个终端新建命名会话。",
+      button("scope-create", "新建独立路由", Plus))}</div>`) +
+    `<p class="hint">${i(Terminal)}${s.demo ? "演示中可直接模拟请求，终端命令仅供参考。" :
+    "在项目目录运行命令，优先匹配最近的父目录。指定会话会覆盖目录选择。源码运行时用 bun --no-env-file /绝对路径/agentlink/scripts/workbench-run.ts 替换 argus-preview run。"}每条路由有独立配置，同名终端共享切换。</p>`;
 }
 
 function gateway(s: State, t: Tool) {
@@ -225,6 +248,7 @@ export function layout(page: Page, s: State, t: Tool, all: boolean) {
   const actions = page === "providers" ? `<div class="actions">${button("migrate", "从 CC Switch 导入", ArrowDownToLine)}${button("add", "添加供应商", Plus, "primary")}</div>` :
     page === "routing" ? button("measure-all", "批量测速", Activity, "primary") :
     page === "gateway" ? button("nav", "设置自动切换", Gauge, "", "routing") :
+    page === "scopes" ? button("scope-create", "新建独立路由", Plus, "primary") :
     page === "history" ? "" : page === "fleet" ? s.fleet ? button("dispatch", "派发任务", ArrowUpRight, "primary") : "" :
     button("new", "新建" + section, Plus, "primary");
   return navigation(page, s) + `<main><div class="top">${i(HardDrive)}本机工作台${i(ChevronRight)}<b>${section}</b>
@@ -232,5 +256,5 @@ export function layout(page: Page, s: State, t: Tool, all: boolean) {
     ${button("refresh", "刷新", RefreshCw, "icon quiet")}</div>
     <div class="content"><div class="title"><h1>${section}</h1>${actions}</div>
     ${page === "providers" ? providers(s, t, all) : page === "history" ? history(s) :
-      page === "gateway" ? gateway(s, t) : page === "routing" ? routing(s, t) : page === "fleet" ? fleet(s) : resources(page, s)}</div></main>`;
+      page === "gateway" ? gateway(s, t) : page === "scopes" ? scopes(s, t) : page === "routing" ? routing(s, t) : page === "fleet" ? fleet(s) : resources(page, s)}</div></main>`;
 }

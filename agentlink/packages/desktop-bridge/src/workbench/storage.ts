@@ -70,6 +70,11 @@ export class Edits {
   snapshot(): Change[] {
     return [...this.writes].map(([path, value]) => ({ path, before: this.original.get(path)!, after: digest(value) }));
   }
+  // Only for isolated launcher profiles. Native files use Vault.commit with undo.
+  installInstance() {
+    this.verify();
+    for (const [path, value] of this.writes) write(path, value, digest(this.original.get(path)!));
+  }
 }
 
 export class Vault {
