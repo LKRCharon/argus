@@ -370,7 +370,7 @@ function writeTree(
         const written = readDescriptor(descriptor, info.size);
         if (!info.isFile()
           || info.size !== BigInt(file.size)
-          || Number(info.mode & 0o777n) !== file.mode
+          || !modeMatchesExpected(Number(info.mode & 0o777n), file.mode)
           || sha256Hex(written) !== file.sha256
           || !written.equals(content)) {
           throw new Error("materialized file verification failed");
@@ -453,7 +453,7 @@ function verifyTree(
       if (info.dev !== ownedFile.device
         || info.ino !== ownedFile.inode
         || info.size !== BigInt(expectedFile.file.size)
-        || Number(info.mode & 0o777n) !== expectedFile.file.mode) {
+        || Number(info.mode & 0o777n) !== ownedFile.mode) {
         throw new Error("materialized file identity or metadata changed");
       }
       const content = readDescriptor(ownedFile.descriptor, info.size);
@@ -820,6 +820,13 @@ function isNodeError(error: unknown, code: string): boolean {
     && error !== null
     && "code" in error
     && (error as { code?: unknown }).code === code;
+}
+
+function modeMatchesExpected(observedMode: number, requestedMode: number): boolean {
+  if (process.platform === "win32") {
+    return (observedMode & 0o200) === (requestedMode & 0o200);
+  }
+  return observedMode === requestedMode;
 }
 
 function sha256Hex(value: Uint8Array): string {
