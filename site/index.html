@@ -1,0 +1,119 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f7f8f6">
+  <title>Argus Workbench · One gateway for your coding tools</title>
+  <meta name="description" content="Run two Codex sessions on different providers. Change the next request, track costs and undo a switch. Try Argus Workbench offline.">
+  <link rel="icon" href="argus.png">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <a class="skip" href="#main" data-zh="跳到主要内容">Skip to content</a>
+  <header class="wrap">
+    <a href="#main" class="brand"><img src="argus.png" width="36" height="36" alt="">Argus<span>/</span><small>Workbench</small></a>
+    <nav>
+      <a href="#tour" data-zh="演示">Tour</a>
+      <a href="#start" data-zh="安装">Install</a>
+      <button id="lang" lang="zh-CN">中文</button>
+      <a class="github" href="https://github.com/LKRCharon/argus">GitHub ↗&#xfe0e;</a>
+    </nav>
+  </header>
+  <main id="main">
+    <section class="hero wrap">
+      <div class="intro">
+        <div class="eyebrow"><i></i><span data-zh="公开预览 01">Public preview 01</span></div>
+        <h1><span data-zh="切换模型，">Switch models.</span> <em data-zh="会话照常。">Keep working.</em></h1>
+        <p data-zh="两个 Codex 终端，各自选择供应商。让 DeepSeek 接手代码审查，Claude 继续构建。">Run two Codex sessions on different providers. Send your next review to DeepSeek while Claude keeps working on the build.</p>
+        <div class="actions">
+          <a href="#start" class="cta"><span data-zh="试用离线版">Try it offline</span><b>↓</b></a>
+          <a href="#tour" class="watch"><svg width="19" height="19" viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="9" fill="none" stroke="currentColor"/><path d="M8 6.5L14 10L8 13.5Z" fill="currentColor"/></svg><span data-zh="看演示">Watch</span> 01:00</a>
+        </div>
+        <small data-zh="离线体验无需 API 密钥。支持 macOS、Windows 和 Linux。">No API key for the demo. macOS, Windows and Linux.</small>
+      </div>
+      <section class="desk" aria-labelledby="route-title">
+        <div class="bar"><span id="route-title" data-zh="路由模拟器">Route simulator</span><span class="live"><i></i><span data-zh="离线">Offline</span></span></div>
+        <div class="matrix">
+          <div class="lanes">
+            <div class="lane"><div class="client"><strong>review</strong><small>Codex</small></div>
+              <svg preserveAspectRatio="none" viewBox="0 0 150 54" aria-hidden="true"><path d="M1 27H149"/><path class="route" d="M1 27H149"/></svg>
+              <div class="end" id="current"><strong>OpenAI</strong><small>Responses</small></div>
+            </div>
+            <div class="lane"><div class="client"><strong>build</strong><small>Codex</small></div>
+              <svg preserveAspectRatio="none" viewBox="0 0 150 54" aria-hidden="true"><path d="M1 27H149"/><path class="route" d="M1 27H149"/></svg>
+              <div class="end"><strong>Claude</strong><small>Messages</small></div>
+            </div>
+          </div>
+          <div class="choice"><label for="provider" data-zh="切换 review 的上游">Switch the review route</label>
+            <select id="provider"><option>DeepSeek</option><option>Claude</option><option>OpenAI</option></select>
+            <button id="switch" data-zh="切换">Switch</button>
+          </div>
+          <div class="receipt">
+            <div class="actions"><button id="send"><span data-zh="模拟下一次请求">Simulate next request</span> <b>↗</b></button><button id="undo" disabled data-zh="撤销切换">Undo switch</button></div>
+            <output id="result" aria-live="polite" data-zh="试着切换 review，然后发送一次模拟请求。">Switch review, then send a simulated request.</output>
+          </div>
+        </div>
+        <noscript>Enable JavaScript for the simulator. The tour and installation guide work without it.</noscript>
+      </section>
+    </section>
+    <section class="tools wrap">
+      <small class="eyebrow" data-zh="本机 API 网关">Local API gateway</small>
+      <div><span>Codex</span><span>Claude Code</span><span>Antigravity <small>agy</small></span><span>DeepSeek Harness <small>dsh</small></span></div>
+    </section>
+    <section class="wrap tour" id="tour">
+      <div class="section-title">
+        <div class="eyebrow" data-zh="01  /  实机界面">01 &nbsp;/&nbsp; Walkthrough</div>
+        <h2 data-zh="从第一次切换到撤销">From first switch to undo</h2>
+        <p data-zh="录自第一版预览的中文界面。画面中的供应商响应、用量和价格均为模拟数据。">Recorded in the Chinese Workbench UI. Provider replies, usage and prices are simulated.</p>
+      </div>
+      <figure>
+        <video controls playsinline preload="none" poster="poster.jpg" src="argus-60s.mp4" width="1920" height="1080">
+          <track kind="captions" src="en.vtt" srclang="en" label="English">
+          <track kind="captions" src="zh.vtt" srclang="zh-CN" label="中文">
+          <a href="argus-60s.mp4" data-zh="下载视频">Download video</a>
+        </video>
+        <figcaption>
+          <button data-time="5">00:05 <span data-zh="双会话">Sessions</span></button>
+          <button data-time="12">00:12 <span data-zh="热切换">Switch</span></button>
+          <button data-time="28">00:28 <span data-zh="兼容性">Tools</span></button>
+          <button data-time="38">00:38 <span data-zh="预算">Budget</span></button>
+          <button data-time="50">00:50 <span data-zh="撤销">Undo</span></button>
+        </figcaption>
+      </figure>
+    </section>
+    <section class="wrap features">
+      <article><div class="glyph" aria-hidden="true">↳</div><h3 data-zh="下一次请求生效">Switch the next request</h3><p data-zh="首次接入默认网关后重载一次。之后切换不必重启。正在生成的回复由原供应商完成。">Reload once when you attach a default client. Later switches take effect on the next request. In-flight answers finish with the original provider.</p></article>
+      <article><div class="glyph" aria-hidden="true">{ }</div><h3 data-zh="检查工具调用">Check tool calls</h3><p data-zh="测试文本、流式输出、多轮对话、函数调用与结果回传。真实兼容性检查最多发送五次可能计费的请求。">Check text, streaming, follow-ups, function arguments and tool results. A live compatibility check can send up to five billable requests.</p></article>
+      <article><div class="glyph" aria-hidden="true">∑</div><h3 data-zh="按项目看费用">See costs by project</h3><p data-zh="按项目或会话查看估算费用，设置日预算和月预算。网关在转发前预留费用，最终账单可能更高。">Estimate spend by project or session and set daily and monthly limits. The gateway reserves a cost before forwarding. Final charges can be higher.</p></article>
+    </section>
+    <section id="start" class="wrap install">
+      <div class="section-title">
+        <div class="eyebrow" data-zh="02  /  快速开始">02 &nbsp;/&nbsp; Quick start</div>
+        <h2 data-zh="在本机试一次">Try it on your machine</h2>
+        <p data-zh="用 Git 和 Bun 1.3.14 安装。打开终端打印的本机链接，请勿分享。按 Ctrl+C 退出。演示使用临时配置，请勿输入真实密钥。">Use Git and Bun 1.3.14. Open the private link printed by the terminal and keep it to yourself. Press Ctrl+C to stop. The demo uses temporary settings. Leave real keys out.</p>
+      </div>
+      <div>
+        <div class="terminal">
+          <div class="bar"><span>Terminal</span><button id="copy" data-zh="复制命令">Copy commands</button></div>
+          <pre tabindex="0"><code>git clone --single-branch --branch agent/argus-public-preview-1 https://github.com/LKRCharon/argus.git
+cd argus/agentlink
+bun install --frozen-lockfile
+bun run preview --check
+bun run preview</code></pre>
+        </div>
+        <p class="links"><a href="https://github.com/LKRCharon/argus/actions/runs/52133657042#artifacts" data-zh="获取预览包 ↗">Preview builds ↗</a> <a href="https://github.com/LKRCharon/argus/blob/agent/argus-public-preview-1/docs/workbench-preview.md" data-zh="使用指南 ↗">Walkthrough ↗</a></p>
+        <small data-zh="GitHub 预览包有保存期限，可能要求登录。过期后可用上面的命令从源码启动。">GitHub builds expire and may require sign-in. The source commands above remain available.</small>
+      </div>
+    </section>
+    <section class="wrap faq">
+      <h2 data-zh="接入真实 API 之前">Before you connect a live API</h2>
+      <details><summary data-zh="切换供应商后，哪些数据会发出去？">What travels to the next provider?</summary><p data-zh="新供应商可能收到对话历史、代码和工具结果。仅使用可信的目标，先在空项目中测试。网关可转换文本和函数工具，图片、托管工具及私有推理状态有限制。">Conversation history, code and tool results can reach the next provider. Choose a trusted destination and start in an empty project. The gateway translates text and function tools. Images, hosted tools and private reasoning have limits.</p></details>
+      <details><summary data-zh="如何恢复原设置？">How do I switch back?</summary><p data-zh="在历史记录中撤销最近一次切换。默认客户端若要离开网关，请先恢复直连并重载客户端，再停止 Argus。命名会话可以单独撤销。">Undo the last switch from history. For a default client, restore direct access and reload the client before stopping Argus. You can remove a named route separately.</p></details>
+      <details><summary data-zh="独立预览和 Mac 菜单栏有什么区别？">Does the preview include the Mac menu bar?</summary><p data-zh="独立版只包含本机工作台。另一份 Mac 桌面预览可以在菜单栏切换路由，关闭窗口后保持运行。手机接管和 ChatGPT 审查可分别设置。">The standalone package runs the Workbench only. A separate Mac desktop preview can switch routes from the menu and keep the gateway running when the window closes. Phone control and ChatGPT review have their own setup.</p><a href="https://github.com/LKRCharon/argus/blob/agent/desktop-routes-updates/docs/desktop-workbench.md" data-zh="桌面版指南 ↗">Desktop guide ↗</a></details>
+    </section>
+  </main>
+  <footer class="wrap"><span>Argus &nbsp; / &nbsp; MIT</span><a href="https://github.com/LKRCharon/argus/issues/new" data-zh="反馈问题 ↗">Report an issue ↗</a><a href="https://github.com/LKRCharon/argus" data-zh="在 GitHub 上查看 ↗">View on GitHub ↗</a></footer>
+  <script src="app.js"></script>
+</body>
+</html>

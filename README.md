@@ -1,65 +1,61 @@
 <div align="center">
 
-<img src="docs/assets/argus-icon.png" width="84" alt="Argus" />
+<img src="docs/assets/argus-icon.png" width="80" alt="Argus" />
 
 # Argus
 
-**Plan with ChatGPT. Run Codex locally. Take over from your phone.**
+**Switch models without restarting your coding client.**
 
-[![Platform](https://img.shields.io/badge/platform-macOS%2013%2B%20arm64-black?logo=apple)](https://www.apple.com/macos/)
-[![Language](https://img.shields.io/badge/language-Swift%20%2B%20AppKit-orange?logo=swift)](https://swift.org)
-[![License](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
+[Public Preview 1](#try-workbench-offline) · [One-minute video](site/argus-60s.mp4) · [Mac menu bar](docs/desktop-workbench.md) · [MIT](LICENSE)
 
 <!-- i18n-langbar -->
 **English** · [한국어](README.ko.md) · [中文](README.zh-CN.md) · [日本語](README.ja.md) · [Español](README.es.md)
 
 </div>
 
-Argus keeps your Mac awake while coding agents work and restores normal sleep
-when they stop. You can also review code through a read-only ChatGPT connection
-or check in from a paired device. These features work independently.
+Run two Codex sessions side by side. Send your next review to DeepSeek while Claude keeps working on the build. One local API gateway handles **Codex, Claude Code, Antigravity CLI (agy) and DeepSeek Harness (dsh)**.
 
-## [Workbench · Public Preview 1](docs/workbench-preview.md)
+[![Watch the 60-second offline demo of two Codex sessions, a provider switch, tool checks, budgets and undo](site/poster.jpg)](site/argus-60s.mp4)
 
-Run two Codex terminals on different providers, switch just one from Claude to DeepSeek and see which project spent what. The standalone preview opens in an offline demo by default. It has its own launch command and does not replace the macOS app.
+[Download the video](https://raw.githubusercontent.com/LKRCharon/argus/agent/workbench-launch/site/argus-60s.mp4) · [English captions](site/en.vtt) · [中文字幕](site/zh.vtt) · [Interactive page source](site/README.md)
 
-Try `bun run preview` in `agentlink` after installing dependencies, or use the [preview builds and walkthrough](docs/workbench-preview.md). A live compatibility check can make up to five billable calls after confirmation. The demo makes none.
+## Try Workbench offline
 
-## Switch API providers and share tools
-
-Keep Codex, Claude Code, Antigravity CLI (agy) and DeepSeek Harness (dsh)
-open while switching API providers. In **Argus Workbench**, attach a tool to
-the loopback gateway and reload its settings once. Switch a running Codex
-conversation from OpenAI Responses to Claude Messages or DeepSeek Chat
-Completions. The next request goes to the new provider. An answer already
-streaming finishes on its original provider.
-
-The gateway translates text and function calls between Responses, Messages,
-Chat Completions and Gemini. The next provider may receive conversation
-history and tool results. Hosted tools, images and private reasoning state
-have [limits](agentlink/packages/desktop-bridge/docs/workbench.md).
-Keep Argus running. You can also use direct configuration, undo a change
-from history or distribute MCP servers, skills and instructions per client.
-
-Try it from this checkout with [Bun](https://bun.sh) 1.3.14.
+Use Git and [Bun](https://bun.sh) 1.3.14, or get a [standalone build](https://github.com/LKRCharon/argus/actions/runs/52133657042#artifacts) for macOS arm64, Windows x64 or Linux x64. GitHub may require sign-in. Builds expire and lack publisher signatures.
 
 ```sh
-cd agentlink
+git clone --single-branch --branch agent/argus-public-preview-1 https://github.com/LKRCharon/argus.git
+cd argus/agentlink
 bun install --frozen-lockfile
-bun run workbench:demo
+bun run preview --check
+bun run preview
 ```
 
-Open the private loopback URL printed in your terminal. The demo uses a
-temporary home and simulated providers and devices. Try importing selected
-profiles from the sample CC Switch database. In **API 网关**, attach Codex,
-simulate a request, switch to Anthropic and then DeepSeek, and repeat. You can also set
-monthly request limits, estimate costs and try a standby under **测速与切换**.
+Open the private loopback link printed by the terminal. Keep it to yourself. The offline demo uses a temporary home and simulated providers. It needs no API key or installed coding client. Press Ctrl+C to stop.
 
-For real settings, stop the demo and run `bun run workbench`. On macOS,
-build Argus after installing the agentlink dependencies to get a dedicated
-**API Workbench** window from the menu bar. Read the
-[configuration and recovery guide](agentlink/packages/desktop-bridge/docs/workbench.md)
-before enabling background checks. The phone retains separate permissions.
+1. Under **项目与会话** (Projects and sessions), choose Codex. Create `review` on OpenAI and `build` on Claude. Leave the project paths empty.
+2. Click **模拟请求** (Simulate) for each session. Switch only `review` to DeepSeek. Repeat the requests and compare providers.
+3. Check **用量与预算** (Usage and budgets), then undo the switch under **备份与回滚** (History).
+
+The UI is in Chinese. [Preview guide](docs/workbench-preview.md) · [Report a problem](https://github.com/LKRCharon/argus/issues/new)
+
+## Connect a coding client
+
+After stopping the demo, run `bun run preview start` from `agentlink`. Import a trusted provider or preview selected profiles from a local CC Switch database. Choose a named route for an isolated client or attach the default client and reload its settings once. Keep the gateway running. Later switches affect the **next request**. Responses in progress finish with the original provider.
+
+| Task | Where to start |
+| --- | --- |
+| Route by client, project or session | [Gateway and recovery guide](agentlink/packages/desktop-bridge/docs/workbench.md) |
+| Check streaming, recall, function calls and tool results | A live compatibility check can send up to five billable requests after confirmation. |
+| Track estimates by project, tool, provider or model | Set rates, daily and monthly budgets and a reservation per request. Final charges can exceed a reservation. |
+| Share MCP servers, skills and instructions | Preview which clients will receive each change in Workbench. |
+| Switch routes from the Mac menu bar | Use the separate [desktop preview](docs/desktop-workbench.md). Close the panel to keep attached routes running. |
+
+**Before switching**, review the destination. Conversation history, code and tool results can reach the new provider. The gateway translates text and function tools between Responses, Messages, Chat Completions and Gemini. Images, hosted tools and private reasoning state have limits. The demo and CLI regression tests use simulated upstreams. [Live validation plan](docs/live-api-check.md)
+
+## Plan with ChatGPT. Run Codex locally. Take over from your phone.
+
+Use a read-only workspace connection for review, pair a [phone or browser](#quick-start) to check on a task or keep a Mac awake while an agent runs. Each feature has its own setup. The standalone Workbench package contains the local gateway and its UI.
 
 ## Try a two-round code review
 

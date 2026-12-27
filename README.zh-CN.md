@@ -23,6 +23,10 @@
 
 同时运行两个 Codex 终端，一个用 Claude，一个用 DeepSeek。只切换其中一个终端，另一个继续工作。可按项目或会话查看用量，设置日预算和月预算。
 
+[![一分钟演示 · 两个 Codex 会话分别选模型，检查工具调用、用量与回滚](site/poster.jpg)](site/argus-60s.mp4)
+
+[视频下载](https://raw.githubusercontent.com/LKRCharon/argus/agent/workbench-launch/site/argus-60s.mp4) · [中文字幕](site/zh.vtt) · [交互演示页面](site/README.md) · [Mac 菜单栏切换与后台运行](docs/desktop-workbench.md) · [真实 API 验收提示词](docs/live-api-check.md)
+
 [下载与两分钟体验指南](docs/workbench-preview.md) · 默认进入离线演示。独立工作台无需安装 macOS 菜单栏应用。真实兼容性检查会单独确认，最多发送 5 次可能计费的生成请求。
 
 ## 在一个窗口管理四个编程工具
