@@ -22,6 +22,24 @@
 .checks > div { display: grid; gap: 3px; font-variant-numeric: tabular-nums }
 .checks .good { color: var(--ok) }
 .checks .failed { color: var(--bad) }
+.insight { padding: 23px; font-variant-numeric: tabular-nums }
+.figures { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 20px; padding-bottom: 21px; margin-bottom: 18px; border-bottom: 1px solid var(--line) }
+.figures b { display: block; margin: 5px 0; font-weight: 630; font-size: clamp(16px, 1.9vw, 24px); letter-spacing: -.6px; overflow-wrap: anywhere }
+.figures > div:first-child b { color: var(--accent) }
+.trend { width: 100%; max-height: 165px; display: block; margin: 12px auto 0 }
+.trend text { fill: var(--muted); font-size: 11px }
+.row.costRow { display: grid; grid-template-columns: minmax(0,1fr) minmax(110px, .55fr) minmax(110px,.55fr) 32px; font-variant-numeric: tabular-nums }
+.costRow > div { min-width: 0 }
+.costRow strong.danger { color: var(--bad) }
+.costRow progress { width: 92%; accent-color: var(--accent); height: 6px; display: block; margin-top: 7px }
+.costFilter { margin: 0 0 12px; flex-wrap: wrap }
+@media (max-width: 760px) {
+  .insight { padding: 16px }
+  .figures { grid-template-columns: repeat(2,minmax(0,1fr)) }
+  .row.costRow { grid-template-columns: 1fr 1fr 32px }
+  .costRow .label { grid-column: 1/3 }
+  .costRow button { grid-area: 1/3 }
+}
 .scope .pair small, .scope .pair code { white-space: normal; overflow-wrap: anywhere; user-select: text }
 body, p, h1, h2 { margin: 0 }
 button, input, select, textarea { font: inherit; color: inherit }

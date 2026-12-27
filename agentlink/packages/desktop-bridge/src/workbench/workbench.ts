@@ -2,7 +2,7 @@ import { randomBytes, randomUUID } from "node:crypto";
 import { isAbsolute, relative, sep } from "node:path";
 import { realpathSync, statSync } from "node:fs";
 import { check, action, compatible, tools, type Profile, type Resource, type Tool } from "./schema";
-import { digest, Edits, Vault, type State } from "./storage";
+import { costGroup, digest, Edits, Vault, type State } from "./storage";
 import { identity, sync } from "./resources";
 import { active, gatewayProfile, same, scan, switchProvider } from "./providers";
 import type { Roots } from "./formats";
@@ -59,8 +59,11 @@ export class Workbench {
     return {
       revision,
       providers: state.profiles.map(p => ({ ...summary(p), id: p.id })),
-      scopes: (state.gateway?.scopes ?? []).map(({ link, ...scope }) =>
-        ({ ...scope, profile: link.profile, model: link.model, protocol: link.protocol })),
+      scopes: (state.gateway?.scopes ?? []).map(s => ({
+        id: s.id, tool: s.tool, name: s.name, project: s.project, group: costGroup(s),
+        profile: s.link.profile, model: s.link.model, protocol: s.link.protocol,
+      })),
+      budgets: state.budgets ?? {},
       active: Object.fromEntries(tools.map(t => [t, this.current(state, t)])),
       links: Object.fromEntries(tools.flatMap(t => {
         const b = state.gateway?.links[t];
@@ -132,6 +135,26 @@ export class Workbench {
         if (state.rates) delete state.rates[a.id];
         title = "移除 " + p.name;
         notes.push("仅从工作台移除。已存在的原生文件和历史备份会保留。此操作不可撤销。");
+        break;
+      }
+      case "budget": {
+        const s = state.gateway?.scopes?.find(s => costGroup(s) === a.target);
+        check(s || a.target === "all" || state.budgets?.[a.target], "预算目标不存在。");
+        const budgets = state.budgets ??= {};
+        title = (a.budget ? "保存预算 · " : "移除预算 · ") +
+          (s ? s.name : a.target === "all" ? "全部流量" : "已撤销路由");
+        if (s?.project) notes.push(s.project + " · 此目录在所有工具间共享一份预算。");
+        if (a.budget) {
+          budgets[a.target] = a.budget;
+          const { daily, monthly, reserve } = a.budget;
+          notes.push("UTC 日限额 " + (daily ? "$" + daily : "不限") + " · 月限额 " + (monthly ? "$" + monthly : "不限"),
+            "每次先预留 $" + reserve + "，多项预算取最大预留值。余额不足或未配置单价时拒绝转发。按请求开始时间记账。",
+            "仅依据本机估算。实际消耗可能超过预留。缺失用量或中断会保留预留金额至当期结束。以供应商账单为准。");
+        } else {
+          delete budgets[a.target];
+          notes.push("解除此项限制，不清除用量或其他预算。");
+        }
+        notes.push("立即影响后续请求，不改动客户端文件，不会随路由回滚。");
         break;
       }
       case "pricing": {

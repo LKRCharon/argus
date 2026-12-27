@@ -1,12 +1,12 @@
 import { check, Notice, tools, type Binding, type Pricing, type Saved, type Tool } from "./schema";
-import { type State } from "./storage";
+import { costGroup, type State } from "./storage";
 import { authorized, failure, models, modelBody, outputHeaders, prepare, Rejection } from "./gateway-wire";
-import { Meter, UsageReader } from "./gateway-usage";
+import { Meter, type Ticket, UsageReader } from "./gateway-usage";
 import { Bridge, translateRequest } from "./gateway-bridge";
 import { Diagnostics } from "./diagnostics";
 import type { Workbench } from "./workbench";
 
-type Target = { link: Binding; provider: Saved; rates?: Pricing; scope?: string; live: Live };
+type Target = { link: Binding; provider: Saved; rates?: Pricing; scope?: string; bucket?: string; live: Live };
 type Inference = (url: URL, init: RequestInit, profile: Saved) => Promise<Response>;
 type Options = {
   demo?: boolean;
@@ -22,6 +22,7 @@ const newLive = (): Live => ({ active: 0, requests: 0 });
 export class LocalApi {
   private targets = new Map<Tool, Target[]>();
   private scoped = new Map<string, Live>();
+  private budgets: State["budgets"];
   private readonly live = { codex: newLive(), claude: newLive(), agy: newLive(), dsh: newLive() };
   private readonly meter: Meter;
   readonly diagnostics: Diagnostics;
@@ -54,19 +55,20 @@ export class LocalApi {
 
   private publish(state: State) {
     const next = new Map<Tool, Target[]>(), scoped = new Map<string, Live>();
-    const add = (t: Tool, b?: Binding, scope?: string) => {
+    const add = (t: Tool, b?: Binding, scope?: string, bucket?: string) => {
       const p = state.profiles.find(p => p.id === b?.profile);
       if (!b || !p || state.gateway?.port !== this.listener.port) return;
       const live = scope ? this.scoped.get(scope) ?? newLive() : this.live[t];
       if (scope) scoped.set(scope, live);
       const targets = next.get(t) ?? [];
-      targets.push({ link: { ...b }, provider: { ...p }, rates: state.rates?.[p.id], scope, live });
+      targets.push({ link: { ...b }, provider: { ...p }, rates: state.rates?.[p.id], scope, bucket, live });
       next.set(t, targets);
     };
     for (const t of tools) {
       add(t, state.gateway?.links[t]);
     }
-    for (const s of state.gateway?.scopes ?? []) add(s.tool, s.link, s.id);
+    for (const s of state.gateway?.scopes ?? []) add(s.tool, s.link, s.id, costGroup(s));
+    this.budgets = state.budgets;
     this.scoped = scoped;
     this.targets = next;
     this.notify();
@@ -99,7 +101,7 @@ export class LocalApi {
     const start = Date.now();
     const control = new AbortController();
     let completed = false;
-    let ticket: ReturnType<Meter["take"]> = null;
+    let ticket: Ticket | undefined;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const abort = () => control.abort();
     const usageEnd = (status: number, usage?: UsageReader) => {
@@ -129,8 +131,9 @@ export class LocalApi {
       const body = conversion?.body ?? await modelBody(req, provider);
       if (req.signal.aborted || this.stopping) throw new Rejection(499, "client_closed");
       if (upstream.billable) {
-        ticket = this.meter.take(tool, provider.id, rates);
-        if (!ticket) throw new Rejection(429, "argus_monthly_request_limit");
+        const accepted = this.meter.take(tool, provider.id, rates, target.bucket, this.budgets);
+        if (typeof accepted === "string") throw new Rejection(429, accepted);
+        ticket = accepted;
       }
       this.running.add(control);
       live.requests++;

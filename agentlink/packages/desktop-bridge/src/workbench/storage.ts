@@ -3,15 +3,20 @@ import {
   closeSync, fsyncSync, lstatSync, mkdirSync, openSync, readFileSync, renameSync, unlinkSync, writeFileSync,
 } from "node:fs";
 import { dirname, join, parse, resolve, sep } from "node:path";
-import { check, type GatewaySettings, type Pricing, type Resource, type Saved } from "./schema";
+import { check, type Budgets, type GatewaySettings, type Pricing, type Resource, type Saved, type Scope } from "./schema";
 
 const limit = 2 * 1024 * 1024;
 export const digest = (s: string | null) => s === null ? null : createHash("sha256").update(s).digest("hex");
+// Same canonical directory across different tools shares one project budget.
+// Session IDs are unique even when names are reused.
+export function costGroup(s: Scope) {
+  return s.project ? digest(process.platform === "win32" ? s.project.toLowerCase() : s.project)! : s.id;
+}
 type Change = { path: string; before: string | null; after: string | null };
 type Undo = { id: string; when: number; label: string; files: Change[]; resources: Resource[];
   gateway?: GatewaySettings | null };
 export type State = { profiles: Saved[]; resources: Resource[]; history: Undo[]; pending?: Change[];
-  gateway?: GatewaySettings; rates?: Record<string, Pricing>; attachments?: Record<string, Change[]> };
+  gateway?: GatewaySettings; rates?: Record<string, Pricing>; budgets?: Budgets; attachments?: Record<string, Change[]> };
 
 export function guard(path: string) {
   const root = parse(path).root;
