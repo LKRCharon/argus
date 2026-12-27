@@ -4,7 +4,7 @@
 
 # Argus
 
-**让 ChatGPT 审查代码，Codex 在本机执行，手机随时跟进。**
+**让 ChatGPT 做规划，让 Codex 在本机执行，让手机随时接管。**
 
 [![Platform](https://img.shields.io/badge/platform-macOS%2013%2B-black?logo=apple)](https://www.apple.com/macos/)
 [![Language](https://img.shields.io/badge/Swift-AppKit%20%2B%20IOKit-orange?logo=swift)](https://swift.org)
@@ -19,7 +19,21 @@
 
 ---
 
-## 先试一次两轮复核
+## 在一个窗口管理四个编程工具
+
+用 **Argus 工作台** 查看 Codex、Claude Code、Antigravity CLI（agy）和 DeepSeek Harness（dsh）的供应商配置。选中工具，预览切换会改哪些文件，确认后自动备份。还可以按工具分发 MCP、Skills 和提示词。
+
+准备好 [Bun](https://bun.sh) 1.3.14，在本分支仓库根目录运行以下命令。
+
+```sh
+cd agentlink
+bun install --frozen-lockfile
+bun run workbench:demo
+```
+
+打开终端打印的本机链接。试着把 Codex 从 OpenAI 切到 Studio Relay，再到「备份与回滚」恢复。演示使用临时目录和模拟设备。操作真实文件时，先退出演示，再运行 `bun run workbench`。请先看[配置与恢复指南](agentlink/packages/desktop-bridge/docs/workbench.md)，手机没有工作台的密钥管理权限。
+
+## 试一次两轮复核
 
 第一组 1 次尝试命中 1 次，第二组 9 次尝试全部未命中。报告里写的总体命中率是 **50%**。问题出在哪？
 
