@@ -29,12 +29,15 @@ and phone connection are optional and must be configured by their owner.
 
 ## Quick start
 
-For browser control of existing Codex desktop chats on a Mac, see the optional
-[Argus Desktop Web](agentlink/packages/desktop-bridge/README.md) adapter. It adds
-project selection, new chats, live text, steering, and stopping through the
-original App, plus an optional window viewer for native drafts. Its SSH relay
-terminates transport encryption and must be trusted; it uses a separate path
-from the paired AgentLink channel described below.
+For browser and cross-device control of Mac and Windows coding agents, see
+[Argus Desktop Web](agentlink/packages/desktop-bridge/README.md),
+[Unified Paired Device](agentlink/packages/desktop-bridge/docs/unified-device.md),
+and [Cross-Device Collaboration MCP](agentlink/packages/desktop-bridge/docs/collaboration.md).
+They provide live Codex Desktop streaming, multi-peer E2EE paired channels,
+multi-Agent adapters (Codex, Claude Code, Qoder, Cursor, Antigravity),
+Codex IPC compatibility probing, SHA-256 verified dirty-workspace handoff,
+interactive approval & stall alerts (with opt-in Telegram inline buttons), and a
+cross-device Fleet status & quota drawer.
 
 Build and open the macOS app from the repository root:
 

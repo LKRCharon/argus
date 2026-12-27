@@ -33,10 +33,13 @@
 
 ## 功能
 
-需要从 Windows 浏览器继续 Mac 原 Codex App 的会话，可使用独立的
-[Argus Desktop Web](agentlink/packages/desktop-bridge/README.md)：支持项目选择、
-新建对话、增量回复、追加指令和停止；原生未发送草稿可由窗口组件操作。
-这条路径使用两段 SSH，受信任的中转服务器会终止加密，与原 AgentLink 配对通道独立。
+需要跨设备（Web、Android、Mac/Windows）远程控制与协作开发，可使用集成的
+[Argus Desktop Web](agentlink/packages/desktop-bridge/README.md)、
+[统一配对通道](agentlink/packages/desktop-bridge/docs/unified-device.md)与
+[设备间协作 MCP](agentlink/packages/desktop-bridge/docs/collaboration.md)：
+支持多端并发 E2EE 配对流式增量更新、多 Coding Agent 统一适配（Codex / Claude Code / Qoder / Cursor / Antigravity）、
+Codex IPC 版本漂移探测、SHA-256 校验的跨设备脏工作区隔离交接、交互式审批与卡死告警中心（可选 Telegram 按钮回调），
+以及跨设备 Fleet 状态与 Codex 额度总览面板。
 
 目标是让你的代理**安全地**、不被打断地持续工作。下面的一切都为此服务。
 

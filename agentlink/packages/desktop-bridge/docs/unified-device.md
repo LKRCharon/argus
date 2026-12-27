@@ -18,13 +18,15 @@ paired fingerprint):
 {"peers":{"PAIRED-FINGERPRINT":["desktop.read","desktop.control","desktop.approve","view.read","view.control"]},"appView":true}
 ```
 
-Set `AGENTLINK_PEER` explicitly when more than one pairing exists. Start the
-existing watch command with its usual isolated `AGENTLINK_HOME`, relay URL and
-test desktop socket. Do not run it against the production pairing while the
-production watch process owns that endpoint. This iteration serves one selected
-peer per watch process; it does not implement concurrent multi-device ownership.
-Do not work around that by raising the two-endpoint relay limit or launching
-multiple processes against the same journal/AppView.
+Set `AGENTLINK_PEER` explicitly to serve a single paired peer, or omit
+`AGENTLINK_PEER` to run `DeviceRuntimeHub` in concurrent multi-peer mode. In
+multi-peer mode, a single `watch` process shares one `DesktopBridge`, one
+SQLite `Deliveries` ledger, one `DeviceJournal`, and one `AppViewDeviceAdapter`,
+while opening an independent two-endpoint encrypted relay channel per granted
+peer (with per-peer exponential backoff reconnection). The two-endpoint relay
+invariant is never weakened; each peer stays cryptographically isolated on its
+own channel and session lease. Do not launch multiple processes against the same
+journal or AppView instance.
 
 Unified mode disables the legacy Agent control/transcript path on that connection,
 even if legacy flags were enabled. It does not migrate old grants silently: an
@@ -39,9 +41,24 @@ Open DesktopWeb's `?transport=paired` route, choose an existing browser pairing 
 pair using a code, and use the same conversation interface. Ordinary HTTP routes
 remain for migration compatibility. Paired mode never falls back to HTTP on a
 transport failure. Device fingerprints namespace drafts and pending delivery UI.
-The browser decrypts bounded chunks for large snapshots/history; each reply is
-limited to 8 MiB. Larger replies return an explicit error instead of timing out.
-Snapshot refresh currently polls at one second rather than streaming patches.
+The browser decrypts bounded chunks for large snapshots/history and pushed events;
+each reply or event is limited to 8 MiB. Larger payloads return an explicit error
+instead of timing out. Paired clients use `desktop.subscribe` / `desktop.unsubscribe`
+to receive real-time incremental `device-event` patches (with automatic resync on
+revision mismatch, and automatic 1-second snapshot polling fallback only against
+legacy hosts that do not support `desktop.subscribe`).
+
+The Android companion (`android/app/src/main/java/com/kairong/argus/data/UnifiedDeviceClient.kt`,
+`RelayClient.kt`, and `ArgusApp.kt`) implements the same typed protocol, bounded
+8 MiB chunk reassembly for `device-reply` and `device-event`, live patch
+projection, and native `desktop.approval` / `desktop.alert.action` handling while
+remaining backwards compatible with legacy daemons.
+
+Multi-Agent runtime adapters (`agents.list`, `agents.sessions`, `agents.read`,
+`agents.start`, `agents.input`, `agents.interrupt`), Codex Desktop IPC
+compatibility probing (`desktop.probe`), interactive approval/stall alerts
+(`desktop.alerts`, `desktop.alert.action`), and host telemetry/quota reporting
+(`desktop.telemetry`) are exposed over the same capability-checked channel.
 
 All new requests bind peer, host, capability, session generation, request ID and
 deadline. The device journal records mutations before dispatch; ambiguous results
@@ -81,8 +98,9 @@ with cached Kotlin compiler/JDK17 and runs a TS/JVM exchange. It expects JSON
 the Android application or exercise Android Keystore/UI. AppView's build script
 produces an isolated signed app without installing it.
 
-Outstanding acceptance: native Android typed-device UI/transport, concurrent
-multi-peer runtime, real device/window focus and delayed capture callback tests,
-production-like browser login/WSS routing, full Android APK compilation on this
-Mac, and measured sustained latency/bandwidth under slow media connections.
-Do not deploy this development branch as a completed replacement yet.
+Outstanding acceptance: real-device Android APK build & verification (requires
+Android SDK API 35 + Gradle cache on an Android build host; unit tests were
+authored in `UnifiedDeviceClientTest.kt`), real device/window focus and delayed
+capture callback tests, production-like browser login/WSS routing, and measured
+sustained latency/bandwidth under slow media connections. Do not replace
+existing production LaunchAgents without staging verification first.
