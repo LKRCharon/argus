@@ -178,7 +178,7 @@ function recentCodexRollouts(sessionsRoot: string, limit: number): string[] {
  * Bounded, read-only scan of the newest Codex rollout transcripts on disk.
  */
 export function readCodexQuotaSnapshot(
-  codexDir = join(homedir(), ".codex"),
+  codexDir = process.env.CODEX_HOME || join(homedir(), ".codex"),
   opts?: { maxFiles?: number; tailBytes?: number },
 ): CodexQuotaReport {
   const empty = (status: CodexQuotaReport["status"]): CodexQuotaReport => ({
@@ -191,6 +191,20 @@ export function readCodexQuotaSnapshot(
   });
 
   if (!existsSync(codexDir)) return empty("no-codex");
+
+  // A custom API route can coexist with OAuth login and a recent subscription
+  // snapshot. The latter is not a budget for the selected API credential.
+  const config = join(codexDir, "config.toml");
+  if (existsSync(config)) {
+    try {
+      const stat = lstatSync(config);
+      if (!stat.isFile() || stat.size > 2 * 1024 * 1024) return empty("no-snapshot");
+      const options = Bun.TOML.parse(readFileSync(config, "utf8")) as Record<string, any>;
+      const selected = options.profiles?.[options.profile]?.model_provider ?? options.model_provider;
+      const provider = options.model_providers?.[selected];
+      if (provider?.experimental_bearer_token || provider?.env_key) return empty("api-key");
+    } catch { return empty("no-snapshot"); }
+  }
 
   const authFile = join(codexDir, "auth.json");
   if (existsSync(authFile)) {

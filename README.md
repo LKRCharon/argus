@@ -4,7 +4,7 @@
 
 # Argus
 
-**Review changes with ChatGPT. Run Codex locally. Follow the work from your phone.**
+**Plan with ChatGPT. Run Codex locally. Take over from your phone.**
 
 [![Platform](https://img.shields.io/badge/platform-macOS%2013%2B%20arm64-black?logo=apple)](https://www.apple.com/macos/)
 [![Language](https://img.shields.io/badge/language-Swift%20%2B%20AppKit-orange?logo=swift)](https://swift.org)
@@ -18,6 +18,26 @@
 Argus keeps your Mac awake while coding agents work and restores normal sleep
 when they stop. You can also review code through a read-only ChatGPT connection
 or check in from a paired device. These features work independently.
+
+## Switch API providers and share tools
+
+Use **Argus Workbench** to inspect the configured provider for Codex,
+Claude Code, Antigravity CLI (agy) and DeepSeek Harness (dsh). Preview a
+switch, confirm the files it will touch, then roll it back from history.
+You can also distribute MCP servers, skills and instructions per client.
+
+Try it from this checkout with [Bun](https://bun.sh) 1.3.14.
+
+```sh
+cd agentlink
+bun install --frozen-lockfile
+bun run workbench:demo
+```
+
+Open the private loopback URL printed in your terminal. The demo uses a
+temporary home and simulated devices. For your real files, stop the demo and
+run `bun run workbench`. Check the [configuration and recovery guide](agentlink/packages/desktop-bridge/docs/workbench.md)
+before writing API keys. The phone retains its separate permissions.
 
 ## Try a two-round code review
 
