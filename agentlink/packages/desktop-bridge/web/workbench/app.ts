@@ -121,17 +121,17 @@ function selection(rows: { id: string; name: string; host: string; model: string
     <span><b>${h(row.name)}</b><small>${h(row.host)} · ${h(row.model)}</small></span></label>`).join("")}</div>`;
 }
 function measureAll() {
-  const profiles = state.providers.filter(p => accepts[tool].includes(p.protocol));
+  const profiles = state.providers.filter(p => state.links[tool] || accepts[tool].includes(p.protocol));
   if (!profiles.length) throw Error("请先导入兼容的供应商配置。");
   dialog("批量测速", "<p>每次最多选择 12 份配置。在下一步核对请求地址。</p>" + selection(profiles, 12), "预览请求", "measure");
 }
 function chooseBackup() {
   const primary = state.providers.find(p => p.id === state.active[tool]);
   if (!primary) throw Error("请先设置主用配置。");
-  const backups = state.providers.filter(p => p.id !== primary.id && p.protocol === primary.protocol);
-  if (!backups.length) throw Error("需要添加另一份同协议配置，才能启用自动切换。");
+  const backups = state.providers.filter(p => p.id !== primary.id && (state.links[tool] || p.protocol === primary.protocol));
+  if (!backups.length) throw Error(state.links[tool] ? "请先添加备用配置。" : "直连时需要另一份同协议配置。");
   dialog("设置备用供应商", `<div class="notice">${i(ShieldCheck)}${names[tool]} · 当前使用 ${h(primary.name)}</div>` +
-    field("备用配置", `<select required name="backup">${backups.map(p => option(p.id, [p.name, p.model, p.host].join(" · "))).join("")}</select>`) +
+    field("备用配置", `<select required name="backup">${backups.map(p => option(p.id, [p.name, protocols[p.protocol], p.model, p.host].join(" · "))).join("")}</select>`) +
     "<p>仅在本次服务运行期间生效。已接入网关时，关闭窗口仍会继续监测。退出 Argus 或终端服务后停止。</p>", "预览规则", "watch");
 }
 function pricing(id: string) {
