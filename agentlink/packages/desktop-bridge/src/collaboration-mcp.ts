@@ -60,6 +60,34 @@ export function createCollaborationMcpServer(client: CollaborationClient): McpSe
   server.registerTool("argus_delegate_agent", {
     title: "Delegate task to a specific coding agent", description: "向目标设备的指定 Coding Agent（如 claude）新建或继续会话并执行任务，受唯一 requestId 幂等保护。", inputSchema: z.object({ requestId, deviceId, agent: z.enum(["claude"]), cwd: z.string().min(1).max(4096), prompt: z.string().min(1).max(32000), sessionId: z.string().min(1).max(180).optional() }).strip(), annotations: write,
   }, async input => toolCall(() => client.delegateToAgent(input)));
+  server.registerTool("argus_handoff_sync", {
+    title: "Sync dirty workspace across devices", description: "从源设备项目捕获未提交修改（SHA-256 内容寻址校验），并在目标设备安全暂存为隔离工作区（git worktree 或隔离文件目录），可选直接启动目标设备的 Coding Agent。", inputSchema: z.object({
+      requestId,
+      sourceDeviceId: deviceId,
+      sourceProjectId: uuid,
+      targetDeviceId: deviceId,
+      targetProjectId: uuid.optional(),
+      paths: z.array(z.string().min(1).max(512)).max(256).optional(),
+      strict: z.boolean().optional(),
+      mode: z.enum(["auto", "isolated-worktree", "isolated-files"]).optional(),
+      startAgentPrompt: z.string().min(1).max(32000).optional(),
+    }).strip(), annotations: write,
+  }, async input => toolCall(() => client.handoffSync(input)));
+  server.registerTool("argus_handoff_status", {
+    title: "Inspect staged workspace handoff", description: "查看目标设备上已暂存的跨设备工作区交接记录。", inputSchema: z.object({ deviceId, handoffKey: requestId }).strip(), annotations: readOnly,
+  }, async ({ deviceId, handoffKey }) => toolCall(() => client.handoffStatus(deviceId, handoffKey)));
+  server.registerTool("argus_handoff_pull", {
+    title: "Pull verified workspace changes back", description: "从目标设备的隔离交接工作区捕获变更清单（SHA-256 校验），默认仅返回差异预览或 dryRun 校验，传入 apply=true 时安全写回源项目。", inputSchema: z.object({
+      handoffKey: requestId,
+      sourceDeviceId: deviceId,
+      targetDeviceId: deviceId.optional(),
+      targetProjectId: uuid.optional(),
+      apply: z.boolean().optional(),
+    }).strip(), annotations: write,
+  }, async input => toolCall(() => client.handoffPull(input)));
+  server.registerTool("argus_handoff_cleanup", {
+    title: "Clean up staged workspace handoff", description: "清理目标设备上不再需要的隔离工作区及 git worktree。", inputSchema: z.object({ deviceId, handoffKey: requestId }).strip(), annotations: write,
+  }, async ({ deviceId, handoffKey }) => toolCall(() => client.handoffCleanup(deviceId, handoffKey)));
   return server;
 }
 

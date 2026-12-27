@@ -7,6 +7,12 @@ import { Deliveries } from "./delivery";
 import { responseHeaders, sameOrigin, validLocalHost, validToken } from "./security";
 import { sendingDefaults } from "./permissions";
 import { desktopDataRoot } from "./platform";
+import {
+  MAX_HANDOFF_REQUEST_BYTES,
+  WorkspaceHandoffStore,
+  applyHandoffResult,
+  captureDirtyWorkspace,
+} from "./workspace-handoff";
 
 const port = Number(process.env.ARGUS_WEB_PORT ?? 18943);
 const version = "0.4.1";
@@ -14,6 +20,7 @@ if (!Number.isInteger(port) || port < 1024 || port > 65535) throw new Error("Inv
 const dataRoot = process.env.ARGUS_WEB_DATA ?? desktopDataRoot();
 mkdirSync(dataRoot, { recursive: true, mode: 0o700 });
 const bridge = new DesktopBridge(new Deliveries(join(dataRoot, "delivery.sqlite")), process.env.ARGUS_DESKTOP_SOCKET);
+const handoffs = new WorkspaceHandoffStore(join(dataRoot, "handoffs"));
 const token = randomBytes(32).toString("hex");
 interface Client { threadId?: string; release?: () => void; generation: number; closed: boolean }
 const clients = new Set<ServerWebSocket<Client>>();
@@ -27,8 +34,40 @@ function threadId(value: unknown): string {
   return value;
 }
 
+async function readJsonBody(request: Request, maxBytes: number): Promise<Record<string, any>> {
+  const lengthHeader = request.headers.get("content-length");
+  if (lengthHeader && Number(lengthHeader) > maxBytes) throw new Error("Request body exceeds size limit");
+  if (!request.body) throw new Error("Empty request body");
+  const reader = request.body.getReader();
+  const decoder = new TextDecoder();
+  let bytes = 0;
+  let text = "";
+  try {
+    while (true) {
+      const chunk = await reader.read();
+      if (chunk.done) break;
+      bytes += chunk.value.byteLength;
+      if (bytes > maxBytes) { await reader.cancel(); throw new Error("Request body exceeds size limit"); }
+      text += decoder.decode(chunk.value, { stream: true });
+    }
+    text += decoder.decode();
+  } finally { reader.releaseLock(); }
+  const parsed = JSON.parse(text);
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error("JSON object required");
+  return parsed as Record<string, any>;
+}
+
+async function resolveProjectRoot(projectId: string): Promise<string> {
+  const id = threadId(projectId);
+  const { projects } = await bridge.projects();
+  const project = (projects as Array<{ id: string; roots?: string[] }>).find(item => item.id === id);
+  const root = project?.roots?.[0];
+  if (!root) throw new Error("Project root not found");
+  return root;
+}
+
 const server = Bun.serve<Client>({
-  hostname: "127.0.0.1", port, maxRequestBodySize: 128 * 1024,
+  hostname: "127.0.0.1", port, maxRequestBodySize: MAX_HANDOFF_REQUEST_BYTES + 1024 * 1024,
   async fetch(request, server) {
     if (!validLocalHost(request.headers.get("host"), port)) return json({ error: "Loopback host required" }, 403);
     const url = new URL(request.url);
@@ -42,7 +81,7 @@ const server = Bun.serve<Client>({
       if (request.method === "POST") {
         if (!sameOrigin(request) || !validToken(request.headers.get("x-argus-token"), token)) return json({ error: "Request verification failed" }, 403);
         if (!request.headers.get("content-type")?.startsWith("application/json")) return json({ error: "JSON required" }, 415);
-        const body = await request.json() as Record<string, any>;
+        const body = await readJsonBody(request, path.startsWith("/api/handoff/") ? MAX_HANDOFF_REQUEST_BYTES : 128 * 1024);
         if (path === "/api/new") {
           if (typeof body.clientCreationId !== "string" || !/^[a-zA-Z0-9_-]{8,100}$/.test(body.clientCreationId)) throw new Error("Invalid creation ID");
           if (typeof body.title !== "string" || body.title.length > 32000) throw new Error("Invalid title");
@@ -76,6 +115,31 @@ const server = Bun.serve<Client>({
           if (typeof body.agent !== "string" || typeof body.sessionId !== "string") throw new Error("Invalid agent interrupt request");
           return json(await bridge.agents.interrupt(body.agent as any, body.sessionId));
         }
+        if (path === "/api/handoff/capture") {
+          const root = await resolveProjectRoot(body.projectId);
+          const paths = Array.isArray(body.paths) ? body.paths.filter((p: unknown): p is string => typeof p === "string") : undefined;
+          const captured = captureDirtyWorkspace(root, { paths, strict: body.strict === true });
+          return json({ projectId: body.projectId, ...captured });
+        }
+        if (path === "/api/handoff/stage") {
+          if (typeof body.handoffKey !== "string") throw new Error("Invalid handoffKey");
+          const targetProjectRoot = typeof body.projectId === "string" ? await resolveProjectRoot(body.projectId) : null;
+          const mode = body.mode === "isolated-worktree" || body.mode === "isolated-files" || body.mode === "auto" ? body.mode : "auto";
+          const staged = handoffs.stage(body.bundle, { handoffKey: body.handoffKey, targetProjectRoot, mode });
+          return json({ staged });
+        }
+        if (path === "/api/handoff/result") {
+          if (typeof body.handoffKey !== "string") throw new Error("Invalid handoffKey");
+          return json({ result: handoffs.captureResult(body.handoffKey) });
+        }
+        if (path === "/api/handoff/apply") {
+          const root = await resolveProjectRoot(body.projectId);
+          return json(applyHandoffResult(root, body.result, { dryRun: body.dryRun !== false }));
+        }
+        if (path === "/api/handoff/cleanup") {
+          if (typeof body.handoffKey !== "string") throw new Error("Invalid handoffKey");
+          return json(handoffs.cleanup(body.handoffKey));
+        }
         return json({ error: "Not found" }, 404);
       }
       if (request.method !== "GET") return json({ error: "Method not allowed" }, 405);
@@ -100,6 +164,10 @@ const server = Bun.serve<Client>({
       if (path.startsWith("/api/creation/")) {
         const creation = bridge.deliveries.creation(decodeURIComponent(path.slice("/api/creation/".length)));
         return creation ? json({ creation }) : json({ error: "Creation ID not received" }, 404);
+      }
+      if (path.startsWith("/api/handoff/")) {
+        const staged = handoffs.inspect(decodeURIComponent(path.slice("/api/handoff/".length)));
+        return staged ? json({ staged }) : json({ error: "Handoff not found" }, 404);
       }
       const assets: Record<string, string> = { "/": "index.html", "/app.js": "app.js", "/style.css": "style.css" };
       if (assets[path]) {

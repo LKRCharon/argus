@@ -1,4 +1,5 @@
 import { CollaborationStore, type CollaborationJob } from "./collaboration-store";
+import { MAX_HANDOFF_REQUEST_BYTES, verifyHandoffBundle, verifyHandoffResult } from "./workspace-handoff";
 
 export interface CollaborationDevice { id: string; name: string; upstream: string }
 export type CollaborationFetch = (input: URL, init?: RequestInit) => Promise<Response>;
@@ -6,8 +7,9 @@ type JsonObject = Record<string, any>;
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const requestIdPattern = /^[a-zA-Z0-9_-]{8,80}$/;
 const MAX_RESPONSE_BYTES = 4 * 1024 * 1024;
+const MAX_HANDOFF_RESPONSE_BYTES = MAX_HANDOFF_REQUEST_BYTES + 2 * 1024 * 1024;
 
-async function readJson(response: Response): Promise<JsonObject> {
+async function readJson(response: Response, maxBytes = MAX_RESPONSE_BYTES): Promise<JsonObject> {
   if (!response.body) throw new Error("设备响应为空");
   const reader = response.body.getReader(), decoder = new TextDecoder();
   let bytes = 0, text = "";
@@ -16,7 +18,7 @@ async function readJson(response: Response): Promise<JsonObject> {
       const chunk = await reader.read();
       if (chunk.done) break;
       bytes += chunk.value.byteLength;
-      if (bytes > MAX_RESPONSE_BYTES) { await reader.cancel(); throw new Error("设备响应超出大小限制"); }
+      if (bytes > maxBytes) { await reader.cancel(); throw new Error("设备响应超出大小限制"); }
       text += decoder.decode(chunk.value, { stream: true });
     }
     text += decoder.decode();
@@ -52,7 +54,7 @@ export class CollaborationClient {
     return device;
   }
 
-  private async request(device: CollaborationDevice, path: string, body?: JsonObject, missing = false, timeoutMs = 45000): Promise<JsonObject | null> {
+  private async request(device: CollaborationDevice, path: string, body?: JsonObject, missing = false, timeoutMs = 45000, maxResponseBytes = MAX_RESPONSE_BYTES): Promise<JsonObject | null> {
     let token: string | undefined;
     if (body) {
       const session = await this.request(device, "/api/session", undefined, false, timeoutMs);
@@ -67,7 +69,7 @@ export class CollaborationClient {
     });
     if (missing && response.status === 404) return null;
     if (!response.ok) throw new Error(`设备请求失败（HTTP ${response.status}）`);
-    return readJson(response);
+    return readJson(response, maxResponseBytes);
   }
 
   private async liveTurn(device: CollaborationDevice, threadId: string, turnId: string | null, messageId: string): Promise<JsonObject | null> {
@@ -250,5 +252,142 @@ export class CollaborationClient {
     } catch {
       return safeJob(this.store.update(input.requestId, "unknown", { note: "跨 Agent 委派连接中断；请勿用新编号重发。" }));
     }
+  }
+
+  async handoffSync(input: {
+    requestId: string;
+    sourceDeviceId: string;
+    sourceProjectId: string;
+    targetDeviceId: string;
+    targetProjectId?: string;
+    paths?: string[];
+    strict?: boolean;
+    mode?: "auto" | "isolated-worktree" | "isolated-files";
+    startAgentPrompt?: string;
+  }): Promise<JsonObject> {
+    if (!requestIdPattern.test(input.requestId) || !uuid.test(input.sourceProjectId)) {
+      throw new Error("交接编号或源项目无效");
+    }
+    if (input.targetProjectId && !uuid.test(input.targetProjectId)) {
+      throw new Error("目标项目编号无效");
+    }
+    const source = this.device(input.sourceDeviceId);
+    const target = this.device(input.targetDeviceId);
+    const handoffKey = `h_${input.requestId}`;
+
+    const captured = await this.request(
+      source,
+      "/api/handoff/capture",
+      { projectId: input.sourceProjectId, paths: input.paths, strict: input.strict === true },
+      false,
+      60_000,
+      MAX_HANDOFF_RESPONSE_BYTES,
+    );
+    if (!captured?.bundle) throw new Error("源设备未返回有效的工作区快照");
+    const { bundle } = verifyHandoffBundle(captured.bundle);
+
+    const stagedRes = await this.request(
+      target,
+      "/api/handoff/stage",
+      {
+        handoffKey,
+        bundle,
+        projectId: input.targetProjectId,
+        mode: input.mode ?? "auto",
+      },
+      false,
+      60_000,
+      MAX_HANDOFF_RESPONSE_BYTES,
+    );
+    const staged = stagedRes?.staged;
+    if (!staged || typeof staged.workspace !== "string") throw new Error("目标设备暂存工作区失败");
+
+    let delegation: JsonObject | null = null;
+    if (input.startAgentPrompt?.trim()) {
+      delegation = await this.delegateToAgent({
+        requestId: `ha_${input.requestId}`,
+        deviceId: input.targetDeviceId,
+        agent: "claude",
+        cwd: staged.workspace,
+        prompt: input.startAgentPrompt,
+      });
+    }
+
+    return {
+      handoffKey,
+      handoffId: bundle.handoffId,
+      sourceDeviceId: input.sourceDeviceId,
+      targetDeviceId: input.targetDeviceId,
+      mode: staged.mode,
+      stagedWorkspace: staged.workspace,
+      baseCommit: bundle.baseCommit,
+      targetCommit: staged.targetCommit ?? null,
+      commitMatched: staged.commitMatched === true,
+      branch: bundle.branch,
+      fileCount: bundle.files.length,
+      deletedCount: bundle.deleted.length,
+      files: bundle.files.map(f => ({ path: f.path, size: f.size, sha256: f.sha256 })),
+      deleted: bundle.deleted,
+      skipped: Array.isArray(captured.skipped) ? captured.skipped : [],
+      ...(delegation ? { delegation } : {}),
+    };
+  }
+
+  async handoffStatus(deviceId: string, handoffKey: string): Promise<JsonObject> {
+    if (!requestIdPattern.test(handoffKey)) throw new Error("交接编号无效");
+    const res = await this.request(this.device(deviceId), `/api/handoff/${encodeURIComponent(handoffKey)}`, undefined, true, 15_000);
+    if (!res?.staged) throw new Error("未找到对应的工作区交接记录");
+    return { deviceId, staged: res.staged };
+  }
+
+  async handoffPull(input: {
+    handoffKey: string;
+    sourceDeviceId: string;
+    targetDeviceId?: string;
+    targetProjectId?: string;
+    apply?: boolean;
+  }): Promise<JsonObject> {
+    if (!requestIdPattern.test(input.handoffKey)) throw new Error("交接编号无效");
+    if (input.targetProjectId && !uuid.test(input.targetProjectId)) throw new Error("目标项目编号无效");
+    const source = this.device(input.sourceDeviceId);
+    const pulled = await this.request(
+      source,
+      "/api/handoff/result",
+      { handoffKey: input.handoffKey },
+      false,
+      60_000,
+      MAX_HANDOFF_RESPONSE_BYTES,
+    );
+    if (!pulled?.result) throw new Error("远端设备未返回有效的交接结果");
+    const { result } = verifyHandoffResult(pulled.result);
+
+    let applySummary: JsonObject | null = null;
+    if (input.targetDeviceId && input.targetProjectId) {
+      const target = this.device(input.targetDeviceId);
+      applySummary = await this.request(
+        target,
+        "/api/handoff/apply",
+        { projectId: input.targetProjectId, result, dryRun: input.apply !== true },
+        false,
+        60_000,
+      );
+    }
+
+    return {
+      handoffKey: input.handoffKey,
+      resultId: result.resultId,
+      baseHandoffId: result.baseHandoffId,
+      changedCount: result.changed.length,
+      deletedCount: result.deleted.length,
+      changedFiles: result.changed.map(f => ({ path: f.path, size: f.size, sha256: f.sha256 })),
+      deletedPaths: result.deleted,
+      ...(applySummary ? { applyResult: applySummary } : {}),
+    };
+  }
+
+  async handoffCleanup(deviceId: string, handoffKey: string): Promise<JsonObject> {
+    if (!requestIdPattern.test(handoffKey)) throw new Error("交接编号无效");
+    const res = await this.request(this.device(deviceId), "/api/handoff/cleanup", { handoffKey }, false, 30_000);
+    return { deviceId, handoffKey, removed: res?.removed === true };
   }
 }
