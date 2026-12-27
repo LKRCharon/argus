@@ -99,13 +99,21 @@ export function createCollaborationMcpServer(client: CollaborationClient): McpSe
 
 if (import.meta.main) {
   try {
-    const root = process.env.ARGUS_GATEWAY_HOME ?? join(homedir(), "argus-desktop-gateway");
-    const config = JSON.parse(readFileSync(join(root, "config.json"), "utf8"));
-    const state = join(root, "state");
+    let devices: Array<{ id: string; name: string; upstream: string }>;
+    let state: string;
+    if (process.env.ARGUS_COLLAB_DEVICES?.trim()) {
+      devices = JSON.parse(process.env.ARGUS_COLLAB_DEVICES);
+      state = process.env.ARGUS_COLLAB_STATE_DIR ?? join(homedir(), ".agentlink", "collaboration");
+    } else {
+      const root = process.env.ARGUS_GATEWAY_HOME ?? join(homedir(), "argus-desktop-gateway");
+      const config = JSON.parse(readFileSync(join(root, "config.json"), "utf8"));
+      devices = config.devices;
+      state = join(root, "state");
+    }
     mkdirSync(state, { recursive: true, mode: 0o700 });
     if (!lstatSync(state).isDirectory() || lstatSync(state).isSymbolicLink()) throw new Error("Invalid state directory");
     const store = new CollaborationStore(join(state, "collaboration.sqlite"));
-    const server = createCollaborationMcpServer(new CollaborationClient(config.devices, store));
+    const server = createCollaborationMcpServer(new CollaborationClient(devices, store));
     await server.connect(new StdioServerTransport(process.stdin, process.stdout, { maxBufferSize: 2 * 1024 * 1024 }));
   } catch {
     process.stderr.write("Argus collaboration MCP could not start.\n");

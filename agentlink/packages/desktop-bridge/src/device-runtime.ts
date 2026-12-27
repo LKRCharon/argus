@@ -31,6 +31,8 @@ export class DeviceRuntimeHub {
   readonly bridge: DesktopBridge;
   readonly journal: DeviceJournal;
   private readonly target: string;
+  private readonly ownsBridge: boolean;
+  private readonly ownsJournal: boolean;
 
   constructor(
     private readonly configPath: string,
@@ -45,6 +47,8 @@ export class DeviceRuntimeHub {
     } = {},
   ) {
     const initial = Config.parse(JSON.parse(readFileSync(configPath, "utf8")));
+    this.ownsBridge = !options.bridge;
+    this.ownsJournal = !options.journal;
     if (options.bridge && options.journal) {
       this.bridge = options.bridge;
       this.journal = options.journal;
@@ -116,8 +120,8 @@ export class DeviceRuntimeHub {
     this.channels.clear();
     await Promise.all(all.map(channel => channel.close()));
     this.adapter.close();
-    await this.bridge.close();
-    this.journal.close();
+    if (this.ownsBridge) await this.bridge.close();
+    if (this.ownsJournal) this.journal.close();
   }
 }
 

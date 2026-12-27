@@ -99,16 +99,48 @@ export class BrowserDevice {
   }
 }
 
+function defaultRelayUrl(): string {
+  const params = new URLSearchParams(window.location.search);
+  const queryRelay = params.get("relay")?.trim();
+  if (queryRelay) {
+    try {
+      const parsed = new URL(queryRelay);
+      if (parsed.protocol === "wss:" || (parsed.protocol === "ws:" && ["127.0.0.1", "localhost"].includes(parsed.hostname))) {
+        return parsed.href;
+      }
+    } catch {}
+  }
+  const stored = localStorage.getItem("argus:relay");
+  if (stored) return stored;
+  if (window.location.protocol === "https:") {
+    return `wss://${window.location.host}/ws`;
+  }
+  if (window.location.protocol === "http:" && ["127.0.0.1", "localhost"].includes(window.location.hostname)) {
+    return `ws://${window.location.host}/ws`;
+  }
+  return "";
+}
+
 export async function chooseDevice(): Promise<BrowserDevice> {
+  const params = new URLSearchParams(window.location.search);
+  const queryCode = params.get("code")?.trim() ?? "";
+  if (queryCode) {
+    params.delete("code");
+    const nextSearch = params.toString();
+    window.history.replaceState(null, "", `${window.location.pathname}${nextSearch ? `?${nextSearch}` : ""}${window.location.hash}`);
+  }
   const dialog = document.createElement("dialog");
   const form = document.createElement("form"); form.method = "dialog";
   const heading = document.createElement("h2"); heading.textContent = "连接 Argus 配对设备";
   const info = document.createElement("p"); info.textContent = "密钥保存在此浏览器本地。中继无法读取业务明文，但仍须信任此网页及其代码分发方。设备端需明确授予控制能力。";
-  const relay = document.createElement("input"); relay.type = "url"; relay.required = true; relay.placeholder = "wss://relay.example/ws"; relay.setAttribute("aria-label", "中继地址"); relay.value = localStorage.getItem("argus:relay") ?? "";
+  const relay = document.createElement("input"); relay.type = "url"; relay.required = true; relay.placeholder = "wss://my-mac.tailnet.ts.net/ws"; relay.setAttribute("aria-label", "中继地址"); relay.value = defaultRelayUrl();
   const peers = document.createElement("select"); peers.setAttribute("aria-label", "配对设备");
   peers.add(new Option("输入配对码连接新设备", ""));
-  const saved = loadPeers(); for (const peer of Object.values(saved)) peers.add(new Option(peer.deviceName + " · " + peer.fingerprint, peer.fingerprint));
-  const code = document.createElement("input"); code.placeholder = "1234-ABCDEF"; code.setAttribute("aria-label", "配对码");
+  const saved = loadPeers();
+  const savedList = Object.values(saved).sort((a, b) => (b.pairedAt ?? 0) - (a.pairedAt ?? 0));
+  for (const peer of savedList) peers.add(new Option(peer.deviceName + " · " + peer.fingerprint, peer.fingerprint));
+  if (!queryCode && savedList.length > 0) peers.value = savedList[0]!.fingerprint;
+  const code = document.createElement("input"); code.placeholder = "1234-ABCDEF"; code.setAttribute("aria-label", "配对码"); code.value = queryCode;
   const button = document.createElement("button"); button.textContent = "连接"; button.type = "submit";
   const error = document.createElement("p"); error.setAttribute("role", "status");
   form.append(heading, info, relay, peers, code, button, error); dialog.append(form); document.body.append(dialog); dialog.showModal();

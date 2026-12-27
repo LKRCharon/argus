@@ -25,6 +25,7 @@ import { runMeshApprove, runMeshGrant, runMeshRequest, runMeshResources, runMesh
 import { MeshController } from "./control/controller";
 import { startControlServer } from "./control/server";
 import { DelegationService, createMarkSecSnapshot, startDelegationServer } from "./delegation";
+import { runTailscaleCli } from "../../desktop-bridge/src/tailscale-up";
 
 const [cmd, ...args] = process.argv.slice(2);
 
@@ -37,6 +38,7 @@ function usage(): void {
   agentlink join <NNNN-XXXXXX>  控制端加入配对码，只保存对端并退出
   agentlink probe <NNNN-XXXXXX> 模拟手机端加入并发送 echo
   agentlink up                  常驻在线，等待已配对设备连接
+  agentlink tailscale [up|status|down] 零云服务器 Tailscale 一键模式（内置中继 + HTTPS）
   agentlink mesh status         查看 Mesh 配置与本机资源（不会输出私钥）
   agentlink mesh resources      查看已配对目标的资源与 runner 能力
   agentlink mesh grant ...       由本地资源所有者签发 grant
@@ -115,6 +117,10 @@ async function main(): Promise<void> {
     case "watch": {
       const hookPort = flagValue(args, "--hook-port");
       await runWatch(hookPort ? { hookPort: Number(hookPort) } : {});
+      break;
+    }
+    case "tailscale": {
+      await runTailscaleCli(args);
       break;
     }
     case "control": {

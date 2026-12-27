@@ -1,4 +1,5 @@
 import { CollaborationStore, type CollaborationJob } from "./collaboration-store";
+import { normalizeTailscaleHost } from "./security";
 import { MAX_HANDOFF_REQUEST_BYTES, verifyHandoffBundle, verifyHandoffResult } from "./workspace-handoff";
 
 export interface CollaborationDevice { id: string; name: string; upstream: string }
@@ -41,8 +42,10 @@ export class CollaborationClient {
     if (!Array.isArray(devices) || !devices.length || devices.length > 16) throw new Error("设备配置无效");
     for (const device of devices) {
       const url = new URL(device.upstream);
-      if (!/^[a-z0-9-]{1,40}$/.test(device.id) || this.devices.has(device.id) || typeof device.name !== "string" || !device.name || device.name.length > 100 || url.protocol !== "http:" || url.hostname !== "127.0.0.1" || !url.port || url.pathname !== "/" || url.search || url.hash || url.username || url.password) {
-        throw new Error("协作设备必须使用已配置的回环地址");
+      const isLoopback = url.protocol === "http:" && url.hostname === "127.0.0.1" && Boolean(url.port);
+      const isTailscaleHttps = url.protocol === "https:" && normalizeTailscaleHost(url.host) !== null;
+      if (!/^[a-z0-9-]{1,40}$/.test(device.id) || this.devices.has(device.id) || typeof device.name !== "string" || !device.name || device.name.length > 100 || (!isLoopback && !isTailscaleHttps) || url.pathname !== "/" || url.search || url.hash || url.username || url.password) {
+        throw new Error("协作设备必须使用已配置的回环地址或 Tailscale HTTPS 地址");
       }
       this.devices.set(device.id, { id: device.id, name: device.name, upstream: url.origin });
     }
@@ -76,7 +79,7 @@ export class CollaborationClient {
     const session = await this.request(device, "/api/session", undefined, false, 5000);
     if (typeof session?.token !== "string" || !session.token || session.token.length > 4096) return null;
     const url = new URL("/api/events", device.upstream);
-    url.protocol = "ws:";
+    url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
     const Socket = WebSocket as unknown as new (url: string, options: { headers: Record<string, string> }) => WebSocket;
     return new Promise(resolve => {
       let settled = false;

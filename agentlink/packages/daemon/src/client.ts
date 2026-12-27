@@ -400,6 +400,10 @@ export interface RunPairOptions {
   onServe?: (conn: WsConn, chan: SecureChannel) => Promise<void>;
   /** 结构化 stdout：供 Argus GUI 解析配对码与结果 */
   json?: boolean;
+  /** 显式覆盖 relay 地址（零 VPS 内嵌 relay 模式使用） */
+  relayUrl?: string;
+  /** 静默默认 console 输出（由调用方打印定制引导面板） */
+  quiet?: boolean;
 }
 
 /** A 方：生成配对码并等待对端 */
@@ -407,10 +411,11 @@ export async function runPair(opts: RunPairOptions = {}): Promise<PairingResult>
   const identity = loadOrCreateIdentity();
   const device = deviceInfo();
   const maxAttempts = 5;
+  const targetRelay = opts.relayUrl ?? relayUrl();
 
   for (let attempt = 0; attempt < maxAttempts; attempt++) {
     const code = generatePairCode();
-    const conn = await WsConn.connect(relayUrl());
+    const conn = await WsConn.connect(targetRelay);
     try {
       conn.send({ op: "join-pair", nameplate: code.nameplate });
       const joined = await conn.wait((m) => m.op === "pair-joined" || m.op === "error");
@@ -428,7 +433,7 @@ export async function runPair(opts: RunPairOptions = {}): Promise<PairingResult>
       if (opts.json) {
         process.stdout.write(JSON.stringify({ type: "pair_code", code: code.display, ttlSeconds: 300 }) + "\n");
       }
-      console.log(`配对码: ${code.display}（5 分钟内有效，等待对端输入…）`);
+      if (!opts.quiet) console.log(`配对码: ${code.display}（5 分钟内有效，等待对端输入…）`);
       const session = new PairingSession({ role: "A", secret: code.secret, identity, device });
       const result = await doPairing(conn, session, "A");
       const longTermKey = finalizePair(identity, result);
