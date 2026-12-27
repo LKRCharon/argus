@@ -7,6 +7,8 @@ import { type Fleet, configuredFleet } from "./fleet";
 import { roots } from "./formats";
 import { check, Notice } from "./schema";
 import { Workbench, type Plan } from "./workbench";
+import { Routing } from "./routing";
+import { demoProbe } from "./health";
 
 const headers = {
   "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff", "X-Frame-Options": "DENY",
@@ -26,6 +28,9 @@ export async function serve(desk: Workbench, fleet: Fleet | null, demo: boolean,
   const token = randomBytes(32).toString("hex");
   const icon = Bun.file(join(web, "../../../../../docs/assets/argus-icon-transparent.png"));
   const pending = new Map<string, { expires: number; plan: Plan }>();
+  const routes = new Routing(desk, demo ? demoProbe : undefined);
+  const monitor = setInterval(() => { void routes.tick(); }, 2000);
+  monitor.unref();
   const purge = () => {
     for (const [id, p] of pending) if (p.expires <= Date.now()) pending.delete(id);
   };
@@ -33,7 +38,8 @@ export async function serve(desk: Workbench, fleet: Fleet | null, demo: boolean,
   cleanup.unref();
   async function request(path: string, body: Record<string, any>) {
     purge();
-    if (path === "state") return { ...desk.state(), demo, fleet: !!fleet, fleetError };
+    if (path === "state") return { ...desk.state(), ...routes.status(), demo, fleet: !!fleet, fleetError };
+    if (path === "stop-watch") return routes.stop(body.tool);
     if (path === "edit") return desk.edit(body.id);
     if (path === "commit") {
       const intent = pending.get(body.id);
@@ -44,7 +50,9 @@ export async function serve(desk: Workbench, fleet: Fleet | null, demo: boolean,
     if (path === "plan") {
       const { action, revision } = body;
       let plan: Plan;
-      if (action?.op === "dispatch" || action?.op === "handoff") {
+      if (action?.op === "measure" || action?.op === "watch") {
+        plan = routes.plan(action, revision);
+      } else if (action?.op === "dispatch" || action?.op === "handoff") {
         check(fleet, "尚未配置执行端。");
         plan = await fleet.plan(action);
       } else {
@@ -54,7 +62,7 @@ export async function serve(desk: Workbench, fleet: Fleet | null, demo: boolean,
       check(pending.size < 64, "未完成的预览过多，请稍后再试。");
       const id = randomUUID();
       pending.set(id, { plan, expires: Date.now() + 120_000 });
-      return { id, title: plan.title, notes: plan.notes, paths: plan.paths, choices: plan.choices };
+      return { id, title: plan.title, notes: demo ? ["演示模式只使用样例数据与模拟网络。", ...plan.notes] : plan.notes, paths: plan.paths, choices: plan.choices };
     }
     check(fleet, "尚未配置执行端。");
     if (path === "fleet") return fleet.status();
@@ -87,7 +95,13 @@ export async function serve(desk: Workbench, fleet: Fleet | null, demo: boolean,
       }
     },
   });
-  return { url: server.url.href + "#" + token, stop: () => { clearInterval(cleanup); server.stop(true); } };
+  return { url: server.url.href + "#" + token, stop: () => {
+    clearInterval(monitor);
+    clearInterval(cleanup);
+    routes.close();
+    pending.clear();
+    server.stop(true);
+  } };
 }
 
 if (import.meta.main) {
