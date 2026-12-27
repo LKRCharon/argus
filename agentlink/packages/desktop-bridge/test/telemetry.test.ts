@@ -69,6 +69,12 @@ test("readCodexQuotaSnapshot parses rollout rate_limits and handles api-key / mi
   expect(report.secondary?.usedPercent).toBe(18.2);
   expect(report.creditBalance).toBe("15.50");
   expect(report.capturedAt).toBe("2026-07-30T12:00:00.000Z");
+  writeFileSync(join(codexDir, "config.toml"),
+    'model_provider = "argus_workbench"\n[model_providers.argus_workbench]\nexperimental_bearer_token = "fixture"\n');
+  const apiRoute = readCodexQuotaSnapshot(codexDir);
+  expect(apiRoute.status).toBe("api-key");
+  expect(apiRoute.primary).toBeNull();
+  expect(apiRoute.creditBalance).toBeNull();
 });
 
 test("readAwakeSummary summarizes macOS history.json and ignores symlinks or missing files", () => {
