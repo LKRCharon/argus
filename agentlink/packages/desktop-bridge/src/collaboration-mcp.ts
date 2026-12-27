@@ -49,6 +49,17 @@ export function createCollaborationMcpServer(client: CollaborationClient): McpSe
   server.registerTool("argus_interrupt_task", {
     title: "Stop delegated task", description: "按已确认的回合编号请求停止此前委派的运行中任务。", inputSchema: z.object({ requestId }).strip(), annotations: write,
   }, async ({ requestId }) => toolCall(() => client.interruptTask(requestId)));
+  server.registerTool("argus_agents", {
+    title: "List device coding agents", description: "列出目标设备上可用的 Coding Agents（Codex、Claude Code、Qoder、Cursor、Antigravity）及其活跃会话。", inputSchema: z.object({ deviceId, includeSessions: z.boolean().optional(), agent: z.enum(["codex", "claude", "qoder", "cursor", "opencode", "antigravity"]).optional() }).strip(), annotations: readOnly,
+  }, async ({ deviceId, includeSessions, agent }) => toolCall(async () => {
+    const agents = await client.listAgents(deviceId);
+    if (!includeSessions) return agents;
+    const sessions = await client.listAgentSessions(deviceId, agent);
+    return { ...agents, sessions: sessions.sessions };
+  }));
+  server.registerTool("argus_delegate_agent", {
+    title: "Delegate task to a specific coding agent", description: "向目标设备的指定 Coding Agent（如 claude）新建或继续会话并执行任务，受唯一 requestId 幂等保护。", inputSchema: z.object({ requestId, deviceId, agent: z.enum(["claude"]), cwd: z.string().min(1).max(4096), prompt: z.string().min(1).max(32000), sessionId: z.string().min(1).max(180).optional() }).strip(), annotations: write,
+  }, async input => toolCall(() => client.delegateToAgent(input)));
   return server;
 }
 

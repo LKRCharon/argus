@@ -59,7 +59,8 @@ export class DesktopDeviceAdapter implements DeviceAdapter {
     context.check();
     const b = this.bridge;
     switch (op) {
-      case "desktop.status": return { desktopConnected: b.ipc.connected, platform: process.platform, transport: "paired-e2ee", permissions: "inherit", streaming: true };
+      case "desktop.status": return { desktopConnected: b.ipc.connected, platform: process.platform, transport: "paired-e2ee", permissions: "inherit", streaming: true, observedBroadcastVersion: b.ipc.observedBroadcastVersion };
+      case "desktop.probe": return b.probeCompatibility();
       case "desktop.projects": return b.projects();
       case "desktop.threads": return b.list(p.cursor ?? null, p.projectId);
       case "desktop.history": return b.history(p.threadId, p.cursor ?? null);
@@ -87,6 +88,12 @@ export class DesktopDeviceAdapter implements DeviceAdapter {
       case "desktop.approval": return { result: await b.approval(p.threadId, p.requestId, p.method, p.decision, context.check) };
       case "desktop.delivery": return { delivery: b.deliveries.get(p.id) };
       case "desktop.creation": return { creation: b.deliveries.creation(p.id) };
+      case "agents.list": return { agents: await b.agents.listAgents() };
+      case "agents.sessions": return { sessions: await b.agents.listSessions({ agent: p.agent, limit: p.limit }) };
+      case "agents.read": return b.agents.readSession(p.agent, p.sessionId, p.limit);
+      case "agents.start": return b.agents.startSession(p.agent, p.cwd, p.prompt);
+      case "agents.input": return b.agents.sendInput(p.agent, p.sessionId, p.prompt, p.cwd);
+      case "agents.interrupt": return b.agents.interrupt(p.agent, p.sessionId);
       default: if (this.view) return this.view.execute(op, p, context); throw new Error("AppView not enabled on this device");
     }
   }

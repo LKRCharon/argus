@@ -64,11 +64,31 @@ const server = Bun.serve<Client>({
           if (typeof body.requestId !== "number" && typeof body.requestId !== "string") throw new Error("Invalid request ID");
           return json({ result: await bridge.approval(threadId(body.threadId), body.requestId, body.method, body.decision) });
         }
+        if (path === "/api/agents/start") {
+          if (typeof body.agent !== "string" || typeof body.cwd !== "string" || typeof body.prompt !== "string" || !body.prompt.trim() || body.prompt.length > 32000) throw new Error("Invalid agent start request");
+          return json(await bridge.agents.startSession(body.agent as any, body.cwd, body.prompt));
+        }
+        if (path === "/api/agents/input") {
+          if (typeof body.agent !== "string" || typeof body.sessionId !== "string" || typeof body.prompt !== "string" || !body.prompt.trim() || body.prompt.length > 32000) throw new Error("Invalid agent input request");
+          return json(await bridge.agents.sendInput(body.agent as any, body.sessionId, body.prompt, typeof body.cwd === "string" ? body.cwd : undefined));
+        }
+        if (path === "/api/agents/interrupt") {
+          if (typeof body.agent !== "string" || typeof body.sessionId !== "string") throw new Error("Invalid agent interrupt request");
+          return json(await bridge.agents.interrupt(body.agent as any, body.sessionId));
+        }
         return json({ error: "Not found" }, 404);
       }
       if (request.method !== "GET") return json({ error: "Method not allowed" }, 405);
       if (path === "/api/session") return json({ token, version, transport: "desktop-ipc", platform: process.platform, sendingDefaults });
-      if (path === "/api/status") return json({ service: "argus-desktop-web", version, platform: process.platform, desktopConnected: bridge.ipc.connected, release, sendingDefaults });
+      if (path === "/api/status") return json({ service: "argus-desktop-web", version, platform: process.platform, desktopConnected: bridge.ipc.connected, observedBroadcastVersion: bridge.ipc.observedBroadcastVersion, release, sendingDefaults });
+      if (path === "/api/probe") return json(await bridge.probeCompatibility());
+      if (path === "/api/agents") return json({ agents: await bridge.agents.listAgents() });
+      if (path === "/api/agents/sessions") return json({ sessions: await bridge.agents.listSessions({ agent: (url.searchParams.get("agent") as any) || undefined, limit: url.searchParams.has("limit") ? Number(url.searchParams.get("limit")) : undefined }) });
+      if (path === "/api/agents/read") {
+        const agent = url.searchParams.get("agent"), sid = url.searchParams.get("sessionId");
+        if (!agent || !sid) throw new Error("agent and sessionId required");
+        return json(await bridge.agents.readSession(agent as any, sid, url.searchParams.has("limit") ? Number(url.searchParams.get("limit")) : undefined));
+      }
       if (path === "/api/projects") return json(await bridge.projects());
       if (path === "/api/threads") return json(await bridge.list(url.searchParams.get("cursor"), url.searchParams.has("projectId") ? threadId(url.searchParams.get("projectId")) : null));
       if (path === "/api/history") return json(await bridge.history(threadId(url.searchParams.get("threadId")), url.searchParams.get("cursor")));

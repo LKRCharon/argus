@@ -12,10 +12,13 @@ export const ViewInput = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("mouse"), x: z.number().min(0).max(1), y: z.number().min(0).max(1), phase: z.enum(["down", "up", "drag"]), button: z.union([z.literal(0), z.literal(2)]), clickCount: z.number().int().min(1).max(3).optional(), ...modifiers }).strict(),
   z.object({ kind: z.literal("scroll"), x: z.number().min(0).max(1), y: z.number().min(0).max(1), dx: z.number().min(-1200).max(1200), dy: z.number().min(-1200).max(1200), ...modifiers }).strict(),
 ]);
+const agentKind = z.enum(["codex", "claude", "qoder", "cursor", "opencode", "antigravity"]);
+const sessionId = z.string().min(1).max(180).regex(/^[a-zA-Z0-9._:-]+$/);
 // No arbitrary URL, RPC method, executable or filesystem path is accepted.
 export const deviceOperations = {
   "device.ping": empty,
   "desktop.status": empty,
+  "desktop.probe": empty,
   "desktop.projects": empty,
   "desktop.threads": z.object({ cursor, projectId: uuid.nullable().optional() }).strict(),
   "desktop.history": z.object({ threadId: uuid, cursor }).strict(),
@@ -30,6 +33,12 @@ export const deviceOperations = {
   "desktop.approval": z.object({ threadId: uuid, requestId: z.union([z.string().max(200), z.number().int()]), method: z.string().min(1).max(200), decision: z.unknown().refine(v => v != null) }).strict(),
   "desktop.delivery": z.object({ id }).strict(),
   "desktop.creation": z.object({ id }).strict(),
+  "agents.list": empty,
+  "agents.sessions": z.object({ agent: agentKind.optional(), limit: z.number().int().min(1).max(100).optional() }).strict(),
+  "agents.read": z.object({ agent: agentKind, sessionId, limit: z.number().int().min(1).max(30).optional() }).strict(),
+  "agents.start": z.object({ agent: agentKind, cwd: z.string().min(1).max(4096), prompt: z.string().trim().min(1).max(32000) }).strict(),
+  "agents.input": z.object({ agent: agentKind, sessionId, prompt: z.string().trim().min(1).max(32000), cwd: z.string().min(1).max(4096).optional() }).strict(),
+  "agents.interrupt": z.object({ agent: agentKind, sessionId }).strict(),
   "view.status": empty,
   "view.windows": empty,
   "view.observe": empty,
@@ -44,7 +53,7 @@ export const deviceCapabilities = ["desktop.read", "desktop.control", "desktop.a
 export type DeviceCapability = typeof deviceCapabilities[number];
 export function capabilityFor(op: DeviceOperation): DeviceCapability {
   if (op === "desktop.approval") return "desktop.approve";
-  if (["desktop.create", "desktop.input", "desktop.interrupt", "desktop.select"].includes(op)) return "desktop.control";
+  if (["desktop.create", "desktop.input", "desktop.interrupt", "desktop.select", "agents.start", "agents.input", "agents.interrupt"].includes(op)) return "desktop.control";
   // Native window enumeration refreshes selection; observers use status only.
   if (["view.windows", "view.acquire", "view.input", "view.release"].includes(op)) return "view.control";
   return op.startsWith("view.") ? "view.read" : "desktop.read";

@@ -7,11 +7,14 @@ import { DesktopProjects } from "./projects";
 import { fullAccessThreadSettings, fullAccessThreadStart } from "./permissions";
 import { approvalTarget } from "./requests";
 import { openDesktopThread } from "./platform";
+import { EXPECTED_STREAM_BROADCAST_VERSION, type IpcCompatibilityReport } from "./ipc-probe";
+import { createDefaultMultiAgentRegistry, type MultiAgentRegistry } from "./agent-adapters";
 
 const pause = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 
 export class DesktopBridge extends EventEmitter {
   readonly ipc: DesktopIpc;
+  readonly agents: MultiAgentRegistry;
   private catalogue = new CodexAppServer();
   private creatorFactory = () => new CodexAppServer();
   private states = new Map<string, { owner: string; revision: number; viewRevision: number; state: Message; view: Message }>();
@@ -25,6 +28,7 @@ export class DesktopBridge extends EventEmitter {
   constructor(readonly deliveries: Deliveries, socketPath?: string) {
     super();
     this.ipc = new DesktopIpc(socketPath);
+    this.agents = createDefaultMultiAgentRegistry(this);
     this.ipc.on("broadcast", message => this.onBroadcast(message));
     this.ipc.on("disconnect", () => { this.clearFlushes(); this.states.clear(); this.emit("event", { type: "connection", connected: false }); });
     this.ipc.on("connected", () => {
@@ -121,8 +125,20 @@ export class DesktopBridge extends EventEmitter {
     }
   }
 
+  async probeCompatibility(): Promise<IpcCompatibilityReport> {
+    return this.ipc.probeCapabilities();
+  }
+
   private onBroadcast(message: Message): void {
-    if (message.method !== "thread-stream-state-changed" || message.version !== 11 || message.params?.hostId !== "local") return;
+    if (message.method === "thread-stream-state-changed" && typeof message.version === "number" && message.version !== EXPECTED_STREAM_BROADCAST_VERSION) {
+      this.emit("event", {
+        type: "error",
+        code: "ipc-stream-version-drift",
+        error: `Codex Desktop stream schema changed (expected v${EXPECTED_STREAM_BROADCAST_VERSION}, got v${message.version}); falling back to app-server history.`,
+      });
+      return;
+    }
+    if (message.method !== "thread-stream-state-changed" || message.version !== EXPECTED_STREAM_BROADCAST_VERSION || message.params?.hostId !== "local") return;
     const { conversationId: id, change } = message.params;
     if (!this.subscriptions.has(id)) return;
     const previous = this.states.get(id);

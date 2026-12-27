@@ -209,4 +209,46 @@ export class CollaborationClient {
     await this.request(this.device(status.deviceId), "/api/interrupt", { threadId: status.threadId, turnId: status.turnId });
     return { id: requestId, state: "interrupt_requested", threadId: status.threadId, turnId: status.turnId };
   }
+
+  async listAgents(deviceId: string): Promise<JsonObject> {
+    const result = await this.request(this.device(deviceId), "/api/agents", undefined, false, 10000);
+    if (!Array.isArray(result?.agents)) throw new Error("设备 Agent 列表格式无效");
+    return { deviceId, agents: result.agents };
+  }
+
+  async listAgentSessions(deviceId: string, agent?: string, limit = 20): Promise<JsonObject> {
+    const query = new URLSearchParams({ limit: String(Math.min(Math.max(limit, 1), 50)) });
+    if (agent) query.set("agent", agent);
+    const result = await this.request(this.device(deviceId), `/api/agents/sessions?${query}`, undefined, false, 10000);
+    if (!Array.isArray(result?.sessions)) throw new Error("Agent 会话列表格式无效");
+    return { deviceId, sessions: result.sessions.slice(0, 50) };
+  }
+
+  async delegateToAgent(input: { requestId: string; deviceId: string; agent: string; cwd: string; prompt: string; sessionId?: string }): Promise<JsonObject> {
+    if (!requestIdPattern.test(input.requestId) || typeof input.prompt !== "string" || !input.prompt.trim() || input.prompt.length > 32000) {
+      throw new Error("任务编号或内容无效");
+    }
+    const device = this.device(input.deviceId);
+    const scopeKey = `agent:${input.agent}:${input.cwd}`;
+    const claimed = this.store.claim(input.requestId, input.deviceId, scopeKey, input.prompt);
+    if (!claimed.fresh) return safeJob(claimed.job);
+    try {
+      this.store.update(input.requestId, "dispatching");
+      const endpoint = input.sessionId ? "/api/agents/input" : "/api/agents/start";
+      const body = input.sessionId
+        ? { agent: input.agent, sessionId: input.sessionId, cwd: input.cwd, prompt: input.prompt }
+        : { agent: input.agent, cwd: input.cwd, prompt: input.prompt };
+      const res = await this.request(device, endpoint, body, false, 130_000);
+      if (!res?.ok) {
+        return safeJob(this.store.update(input.requestId, "failed", { note: typeof res?.error === "string" ? res.error.slice(0, 512) : "目标 Agent 执行失败" }));
+      }
+      const saved = this.store.update(input.requestId, "completed", {
+        threadId: typeof res.sessionId === "string" ? res.sessionId : input.sessionId ?? null,
+        note: typeof res.output === "string" ? res.output.slice(0, 512) : null,
+      });
+      return { ...safeJob(saved), output: typeof res.output === "string" ? res.output.slice(0, 6000) : null };
+    } catch {
+      return safeJob(this.store.update(input.requestId, "unknown", { note: "跨 Agent 委派连接中断；请勿用新编号重发。" }));
+    }
+  }
 }

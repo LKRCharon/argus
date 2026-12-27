@@ -22,7 +22,7 @@ object UnifiedDeviceProtocol {
 
     fun capabilityFor(operation: String): String = when {
         operation == "desktop.approval" -> "desktop.approve"
-        operation in setOf("desktop.create", "desktop.input", "desktop.interrupt", "desktop.select") -> "desktop.control"
+        operation in setOf("desktop.create", "desktop.input", "desktop.interrupt", "desktop.select", "agents.start", "agents.input", "agents.interrupt") -> "desktop.control"
         operation in setOf("view.windows", "view.acquire", "view.input", "view.release") -> "view.control"
         operation.startsWith("view.") -> "view.read"
         else -> "desktop.read"

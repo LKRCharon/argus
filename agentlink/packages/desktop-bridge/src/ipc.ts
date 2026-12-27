@@ -4,6 +4,7 @@ import { statSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { randomUUID } from "node:crypto";
+import { probeDesktopIpc, type IpcCompatibilityReport } from "./ipc-probe";
 
 export type Message = Record<string, any>;
 const MAX_FRAME = 64 * 1024 * 1024;
@@ -73,6 +74,7 @@ export class DesktopIpc extends EventEmitter {
   private opening: Promise<void> | null = null;
   private clientId = "initializing-client";
   private pending = new Map<string, { resolve: (value: Message) => void; reject: (error: Error) => void; timer: ReturnType<typeof setTimeout> }>();
+  private lastStreamBroadcastVersion: number | null = null;
   readonly path: string;
 
   constructor(path = process.platform === "win32" ? String.raw`\\.\pipe\codex-ipc` : join(homedir(), ".codex", "ipc", "ipc.sock")) {
@@ -81,6 +83,12 @@ export class DesktopIpc extends EventEmitter {
   }
 
   get connected(): boolean { return this.socket?.writable === true && this.clientId !== "initializing-client"; }
+  get expectedMethods(): readonly string[] { return Object.keys(versions); }
+  get observedBroadcastVersion(): number | null { return this.lastStreamBroadcastVersion; }
+
+  async probeCapabilities(): Promise<IpcCompatibilityReport> {
+    return probeDesktopIpc(this);
+  }
 
   async ready(): Promise<void> {
     if (this.connected) return;
@@ -149,7 +157,12 @@ export class DesktopIpc extends EventEmitter {
       this.write({ type: "client-discovery-response", requestId: message.requestId, response: { canHandle: false } });
     } else if (message.type === "request") {
       this.write({ type: "response", requestId: message.requestId, resultType: "error", error: "no-handler-for-request" });
-    } else if (message.type === "broadcast") this.emit("broadcast", message);
+    } else if (message.type === "broadcast") {
+      if (message.method === "thread-stream-state-changed" && typeof message.version === "number") {
+        this.lastStreamBroadcastVersion = message.version;
+      }
+      this.emit("broadcast", message);
+    }
   }
 
   private sendRequest(method: string, params: Message, version: number, targetClientId?: string, timeoutMs = 20000, hostId?: string): Promise<Message> {

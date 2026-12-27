@@ -74,12 +74,18 @@ export class BrowserDevice {
     const url = new URL(path, "http://device.invalid");
     const p = url.searchParams;
     const routes: Record<string, [DeviceOperation, any]> = {
-      "/api/status": ["desktop.status", {}], "/api/projects": ["desktop.projects", {}],
+      "/api/status": ["desktop.status", {}], "/api/probe": ["desktop.probe", {}], "/api/projects": ["desktop.projects", {}],
       "/api/threads": ["desktop.threads", { cursor: p.get("cursor"), projectId: p.get("projectId") }],
       "/api/history": ["desktop.history", { threadId: p.get("threadId"), cursor: p.get("cursor") }],
       "/api/settings": ["desktop.settings", { threadId: p.get("threadId") }],
       "/api/select": ["desktop.select", body], "/api/new": ["desktop.create", body],
       "/api/input": ["desktop.input", body], "/api/interrupt": ["desktop.interrupt", body], "/api/approval": ["desktop.approval", body],
+      "/api/agents": ["agents.list", {}],
+      "/api/agents/sessions": ["agents.sessions", { ...(p.get("agent") ? { agent: p.get("agent") } : {}), ...(p.get("limit") ? { limit: Number(p.get("limit")) } : {}) }],
+      "/api/agents/read": ["agents.read", { agent: p.get("agent"), sessionId: p.get("sessionId"), ...(p.get("limit") ? { limit: Number(p.get("limit")) } : {}) }],
+      "/api/agents/start": ["agents.start", body],
+      "/api/agents/input": ["agents.input", body],
+      "/api/agents/interrupt": ["agents.interrupt", body],
     };
     if (url.pathname === "/api/session") return { token: "", platform: "paired", transport: "paired-e2ee" };
     const route = routes[url.pathname];
