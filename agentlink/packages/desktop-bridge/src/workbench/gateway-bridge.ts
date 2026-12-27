@@ -8,7 +8,7 @@ import { Rejection } from "./gateway-wire";
 
 export type Translation = {
   path: string; body: string; stream: boolean; client: Wire; alias: string;
-  custom: Set<string>; tools: Set<string>;
+  custom: Set<string>; tools: Set<string>; required: boolean; serial: boolean;
 };
 
 // Validate the incoming operation against the *client* contract. The
@@ -34,7 +34,8 @@ export async function translateRequest(link: Binding, provider: Profile, req: Re
   const target = { responses: "/responses", anthropic: "/messages", chat: "/chat/completions",
     genai: "/v1beta/models/alias:" + (stream ? "streamGenerateContent" : "generateContent") }[provider.protocol];
   return { path: target, body: JSON.stringify(encodeConversation(provider, d, stream)), stream, client,
-    alias: link.model, custom: d.custom, tools: new Set(d.tools.map(fn => fn.name)) };
+    alias: link.model, custom: d.custom, tools: new Set(d.tools.map(fn => fn.name)),
+    required: d.choice === "required" || typeof d.choice === "object", serial: d.serial };
 }
 
 const encode = (value: string) => new TextEncoder().encode(value);
@@ -149,6 +150,8 @@ export class Bridge {
 
   finish() {
     const { calls, tail } = this.reply.finish(this.plan.tools);
+    if ((this.plan.required && !calls.length) || (this.plan.serial && calls.length > 1))
+      throw new Rejection(502, "unexpected_tool_count");
     const { text, limited } = this.reply, stream = this.plan.stream;
     const counted = this.reply.usage.finish();
     const tokens = counted && { input_tokens: counted.input, output_tokens: counted.output };

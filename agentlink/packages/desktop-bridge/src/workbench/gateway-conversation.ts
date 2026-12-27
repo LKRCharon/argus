@@ -11,7 +11,7 @@ type Turn = { role: "user" | "assistant"; parts: Part[] };
 type ToolSpec = { name: string; description: string; schema: ObjectMap };
 export type Dialogue = {
   system: string[]; turns: Turn[]; tools: ToolSpec[]; custom: Set<string>;
-  choice: "auto" | "none" | "required" | { name: string }; limit: number;
+  choice: "auto" | "none" | "required" | { name: string }; serial: boolean; limit: number;
 };
 
 export function reject(code: string): never { throw new Rejection(422, code); }
@@ -84,7 +84,7 @@ function definitions(b: ObjectMap, from: Wire, d: Dialogue) {
         : schemaFor(fn.input_schema ?? fn.parametersJsonSchema ?? fn.parameters, from === "genai") });
   }
   const g = b.toolConfig?.functionCallingConfig;
-  const raw = b.tool_choice ?? g?.mode?.toLowerCase() ?? "auto";
+  const raw = b.tool_choice ?? (g?.mode != null ? str(g.mode).toLowerCase() : "auto");
   const kind = typeof raw === "string" ? raw : raw.type;
   if (kind === "function" || kind === "tool" || kind === "custom") {
     d.choice = { name: nameOf(raw.name ?? raw.function?.name) };
@@ -94,7 +94,13 @@ function definitions(b: ObjectMap, from: Wire, d: Dialogue) {
     d.choice = "required";
   } else if (kind === "auto" || kind === "none") d.choice = kind;
   else reject("unsupported_tool_choice");
-  if (typeof d.choice === "object" && !names.has(d.choice.name)) reject("unknown_required_function");
+  if (typeof d.choice === "object") {
+    const required = d.choice.name;
+    if (!names.has(required)) reject("unknown_required_function");
+    // Limit both the declaration and the return allowlist. A vendor may
+    // ignore tool_choice or lack a corresponding enforcement option.
+    d.tools = d.tools.filter(fn => fn.name === required);
+  }
   if (d.choice === "required" && !d.tools.length) reject("missing_required_function");
   if (d.choice === "none") d.tools = [];
 }
@@ -110,7 +116,8 @@ export function decodeConversation(from: Wire, b: ObjectMap): Dialogue {
     reject("unsupported_response_format");
   const limit = b.max_output_tokens ?? b.max_completion_tokens ?? b.max_tokens ?? b.generationConfig?.maxOutputTokens ?? 8192;
   if (!Number.isSafeInteger(limit) || limit <= 0) reject("invalid_output_limit");
-  const d: Dialogue = { system: [], turns: [], tools: [], custom: new Set(), choice: "auto", limit: Math.min(limit, 8192) };
+  const serial = b.parallel_tool_calls === false || b.tool_choice?.disable_parallel_tool_use === true;
+  const d: Dialogue = { system: [], turns: [], tools: [], custom: new Set(), choice: "auto", serial, limit: Math.min(limit, 8192) };
   definitions(b, from, d);
   const system = from === "genai" ? b.systemInstruction?.parts : from === "anthropic" ? b.system : b.instructions;
   if (system) d.system.push(textOf(system));
@@ -195,16 +202,19 @@ function encodeTools(wire: Wire, d: Dialogue): ObjectMap {
   const named = typeof choice === "object" ? choice.name : undefined;
   const fn = (v: ToolSpec) => ({ name: v.name, description: v.description, parameters: v.schema });
   if (wire === "responses") return {
+    ...(d.serial && { parallel_tool_calls: false }),
     tools: tools.map(v => ({ type: "function", ...fn(v), strict: false })),
     tool_choice: named ? { type: "function", name: named } : choice,
   };
   if (wire === "chat") return {
+    ...(d.serial && { parallel_tool_calls: false }),
     tools: tools.map(v => ({ type: "function", function: fn(v) })),
     tool_choice: named ? { type: "function", function: { name: named } } : choice,
   };
   if (wire === "anthropic") return {
     tools: tools.map(v => ({ name: v.name, description: v.description, input_schema: v.schema })),
-    tool_choice: named ? { type: "tool", name: named } : { type: choice === "required" ? "any" : "auto" },
+    tool_choice: { ...(named ? { type: "tool", name: named } : { type: choice === "required" ? "any" : "auto" }),
+      ...(d.serial && { disable_parallel_tool_use: true }) },
   };
   return { tools: [{ functionDeclarations: tools.map(v => ({
     name: v.name, description: v.description, parametersJsonSchema: v.schema,

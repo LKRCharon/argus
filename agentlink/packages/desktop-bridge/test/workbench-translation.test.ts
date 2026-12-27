@@ -227,6 +227,22 @@ test("unsupported input, wrong endpoint, invalid tool data and opaque state stop
   expect(api.status().totals).toHaveLength(0);
 });
 
+test("enforces the client's named tool, mandatory calls and serial execution despite upstream drift", async () => {
+  const p = bind("codex", "anthropic");
+  const body = { input: "weather", tools: [tool, { ...tool, name: "other" }],
+    tool_choice: { type: "function", name }, parallel_tool_calls: false };
+  const call = { type: "tool_use", id: "x", name, input: { city: "Wuhan" } };
+  for (const content of [[{ ...call, name: "other" }], [call, { ...call, id: "y" }], [{ type: "text", text: "skipped" }]]) {
+    respond = () => Response.json({ type: "message", content, stop_reason: "tool_use" });
+    expect((await post(p, body)).status).toBe(502);
+  }
+  expect(sent[0].body.tool_choice).toEqual({ type: "tool", name, disable_parallel_tool_use: true });
+  expect(sent[0].body.tools.map((v: any) => v.name)).toEqual([name]);
+  respond = () => Response.json({ type: "message", content: [call], stop_reason: "tool_use" });
+  expect((await post(p, body)).status).toBe(200);
+  expect((await post(p, { ...body, tool_choice: "none" })).status).toBe(502);
+});
+
 test("stream errors and partial function calls cannot emit a completed reply or leak vendor errors", async () => {
   const p = bind("codex", "chat");
   for (const items of [
