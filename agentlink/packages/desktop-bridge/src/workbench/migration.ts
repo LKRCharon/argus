@@ -70,16 +70,20 @@ function readRows(path: string) {
   const db = new Database(path, { readonly: true, strict: true });
   try {
     db.exec("PRAGMA query_only=ON; PRAGMA trusted_schema=OFF; PRAGMA busy_timeout=600");
-    const table = db.query<{ sql: string }, []>("SELECT sql FROM sqlite_master WHERE name='providers' AND type='table'").get();
+    // Finalize every statement before closing, including on validation
+    // errors. Otherwise sqlite3_close_v2 may hold a Windows file handle.
+    using schema = db.prepare<{ sql: string }, []>("SELECT sql FROM sqlite_master WHERE name='providers' AND type='table'");
+    const table = schema.get();
     check(table?.sql && /^CREATE TABLE\b/i.test(table.sql), "此版本没有可识别的 providers 表。");
-    const rows = db.query<Row, []>([
+    using select = db.prepare<Row, []>([
       "SELECT app_type, substr(name,1,81) AS name,",
       "CASE WHEN length(CAST(settings_config AS BLOB)) <= 262144 THEN settings_config END AS settings_config",
       "FROM providers WHERE app_type IN ('claude','codex','dsh','agy') ORDER BY app_type, name, id LIMIT 501",
-    ].join(" ")).all();
+    ].join(" "));
+    const rows = select.all();
     check(rows.length <= 500, "供应商超过 500 条，请分批导出后用 JSON 导入。");
     return rows;
-  } finally { db.close(); }
+  } finally { db.close(true); }
 }
 
 export function migration(home: string, configured: string | undefined, existing: Profile[]) {

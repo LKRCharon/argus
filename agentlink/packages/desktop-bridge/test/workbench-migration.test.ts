@@ -10,7 +10,7 @@ let home: string, path: string, desk: Workbench;
 const key = "sample-key-must-not-appear";
 function edit(run: (db: Database) => void) {
   const db = new Database(path, { create: true });
-  try { run(db); } finally { db.close(); }
+  try { run(db); } finally { db.close(true); }
 }
 beforeEach(() => {
   home = realpathSync(mkdtempSync(join(tmpdir(), "argus-cc-")));
@@ -18,7 +18,7 @@ beforeEach(() => {
   desk = new Workbench(roots(home), path);
   edit(db => {
     db.exec("CREATE TABLE providers (id INTEGER PRIMARY KEY, app_type TEXT, name TEXT, settings_config TEXT)");
-    const stmt = db.prepare("INSERT INTO providers (app_type, name, settings_config) VALUES (?,?,?)");
+    using stmt = db.prepare("INSERT INTO providers (app_type, name, settings_config) VALUES (?,?,?)");
     const add = (tool: string, settings: unknown) => stmt.run(tool, "Example", JSON.stringify(settings));
     for (let i = 0; i < 2; i++) add("codex", {
       auth: { OPENAI_API_KEY: key }, config: 'model_provider="custom"\nmodel="demo"\n[model_providers.custom]\nbase_url="https://one.example.org/v1"',
