@@ -33,6 +33,16 @@
 
 ## 機能
 
+Web・Android・Mac/Windows をまたぐリモート操作やクロスデバイス開発には、
+[Argus Desktop Web](agentlink/packages/desktop-bridge/README.md)、
+[統合ペアリングチャネル](agentlink/packages/desktop-bridge/docs/unified-device.md)、
+[クロスデバイス協調 MCP](agentlink/packages/desktop-bridge/docs/collaboration.md) を
+利用できます。マルチピア E2EE リアルタイム差分ストリーミング、
+マルチエージェントアダプター(Codex / Claude Code / Qoder / Cursor / Antigravity)、
+Codex IPC 互換性プローブ、SHA-256 検証付き未コミット作業ツリー引き継ぎ、
+対話型承認・停滞アラートハブ(任意の Telegram ボタン対応)、
+クロスデバイス Fleet 状態・クォータパネルを備えています。
+
 目標は、エージェントを**安全に**、止めずに働かせ続けること。以下の機能はすべてそのためにあります。
 
 ### エージェントが働く間だけ起こしておく
