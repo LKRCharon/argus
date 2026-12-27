@@ -49,6 +49,28 @@ jobs:
           bun run chatgpt install --codex-home
           ../build/Argus.app/Contents/MacOS/Argus chatgpt demo --json
 
+      - name: Check the signed updater adapter against pinned Sparkle headers
+        run: |
+          pkg="$RUNNER_TEMP/Sparkle.zip"
+          curl --fail --silent --show-error --location --retry 2 -o "$pkg" https://github.com/sparkle-project/Sparkle/releases/download/2.11.1/Sparkle-for-Swift-Package-Manager.zip
+          echo "a2117a9371eae8058cee212525e16c0613b553ab068e66e70642e3b0a3ef9628  $pkg" | shasum -a 256 -c -
+          ditto -x -k "$pkg" "$RUNNER_TEMP/updater"
+          framework="$(find "$RUNNER_TEMP/updater" -name Sparkle.framework -type d -print -quit)"
+          test -n "$framework"
+          swiftc -typecheck -target arm64-apple-macos13.0 -DARGUS_SPARKLE -F "$(dirname "$framework")" Sources/ArgusApp/WorkbenchUpdates.swift
+
+      - name: Archive the ad-hoc macOS menu bar preview
+        if: github.ref == 'refs/heads/agent/desktop-routes-updates'
+        run: ditto -c -k --sequesterRsrc --keepParent build/Argus.app build/Argus-Desktop-Preview-macOS-ARM64.zip
+
+      - uses: actions/upload-artifact@v4
+        if: github.ref == 'refs/heads/agent/desktop-routes-updates'
+        with:
+          name: Argus-Desktop-Preview-macOS-ARM64
+          path: build/Argus-Desktop-Preview-macOS-ARM64.zip
+          if-no-files-found: error
+          retention-days: 30
+
       - name: Build and verify standalone Workbench preview
         if: github.ref == 'refs/heads/agent/argus-public-preview-1'
         working-directory: agentlink

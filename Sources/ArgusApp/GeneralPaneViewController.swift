@@ -57,6 +57,7 @@ final class GeneralPaneViewController: NSViewController {
     /// (`renderUpdatesRow()` syncs it from `UpdateChecker.autoCheckEnabled`).
     private let checkUpdatesButton = NSButton(title: "", target: nil, action: nil)
     private let autoCheckUpdatesCheckbox = NSButton(checkboxWithTitle: "", target: nil, action: nil)
+    private let installUpdatesCheckbox = NSButton(checkboxWithTitle: "", target: nil, action: nil)
     /// Called after the language is changed so the app can re-render live.
     private let onLanguageChanged: () -> Void
     /// ADR-0018 — permission status row. The label + link-style button are
@@ -280,10 +281,9 @@ final class GeneralPaneViewController: NSViewController {
             "Sleep fully turns displays off but may lock the screen and disconnect VPN.")
         blankModeNote.isHidden = (store.blankDisplaysMode != .sleep)  // refresh() 가 동기화
 
-        // ADR-0035 — notify-only "Check for Updates" (no Sparkle/auto-install).
-        // A link-style action + an opt-out auto-check toggle, stacked under the
-        // "Updates" form label.
-        let updatesTip = NSL("general.tip.updates",
+        let updatesTip = WorkbenchUpdates.available ?
+            NSL("general.tip.signedUpdates", "Check for signed updates. Enable automatic installation to apply downloaded updates when you quit Argus.") :
+            NSL("general.tip.updates",
             "Checks GitHub for a newer release and tells you if one is available — it never downloads or installs automatically. Turn off the checkbox to stop the daily background check.")
         checkUpdatesButton.title = NSL("general.checkForUpdates", "Check for Updates…")
         checkUpdatesButton.translatesAutoresizingMaskIntoConstraints = false
@@ -300,6 +300,13 @@ final class GeneralPaneViewController: NSViewController {
         autoCheckUpdatesCheckbox.action = #selector(autoCheckUpdatesToggled)
         autoCheckUpdatesCheckbox.toolTip = updatesTip
         let updatesControls = NSStackView(views: [checkUpdatesButton, autoCheckUpdatesCheckbox])
+        if WorkbenchUpdates.available {
+            installUpdatesCheckbox.title = NSL("general.autoInstall", "Install signed updates on quit")
+            installUpdatesCheckbox.target = self
+            installUpdatesCheckbox.action = #selector(installUpdatesToggled)
+            installUpdatesCheckbox.toolTip = updatesTip
+            updatesControls.addArrangedSubview(installUpdatesCheckbox)
+        }
         updatesControls.orientation = .vertical
         updatesControls.alignment = .leading
         updatesControls.spacing = 4
@@ -567,6 +574,8 @@ final class GeneralPaneViewController: NSViewController {
     /// ADR-0035 — sync the auto-check toggle to the persisted opt-out flag.
     private func renderUpdatesRow() {
         autoCheckUpdatesCheckbox.state = UpdateChecker.autoCheckEnabled ? .on : .off
+        installUpdatesCheckbox.isEnabled = UpdateChecker.autoCheckEnabled
+        installUpdatesCheckbox.state = WorkbenchUpdates.installAutomatically ? .on : .off
     }
 
     private static func themeTitle(_ theme: StateStore.MenuBarTheme) -> String {
@@ -741,9 +750,8 @@ final class GeneralPaneViewController: NSViewController {
         blankModeNote.isHidden = (mode != .sleep)
     }
 
-    /// ADR-0035 — manual update check. Notify-only: shows the result in an alert;
-    /// "Download" opens the releases page in the browser (never auto-installs).
     @objc private func checkForUpdatesTapped() {
+        if WorkbenchUpdates.checkManually() { return }
         let original = NSL("general.checkForUpdates", "Check for Updates…")
         checkUpdatesButton.isEnabled = false
         checkUpdatesButton.title = NSL("update.checking", "Checking…")
@@ -784,6 +792,13 @@ final class GeneralPaneViewController: NSViewController {
     /// ADR-0035 — opt-out toggle for the daily background update check.
     @objc private func autoCheckUpdatesToggled() {
         UpdateChecker.autoCheckEnabled = (autoCheckUpdatesCheckbox.state == .on)
+        WorkbenchUpdates.setChecks(UpdateChecker.autoCheckEnabled)
+        renderUpdatesRow()
+    }
+
+    @objc private func installUpdatesToggled() {
+        WorkbenchUpdates.installAutomatically = installUpdatesCheckbox.state == .on
+        renderUpdatesRow()
     }
 
     // MARK: - Layout helpers

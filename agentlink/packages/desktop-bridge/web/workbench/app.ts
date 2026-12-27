@@ -255,6 +255,9 @@ function draw() {
   if (job) void fleetStatus();
 }
 async function refresh() { state = await api<State>("state"); draw(); }
+window.addEventListener("argus-route-changed", () => {
+  if (state && !panel.open && !busy) void work(refresh);
+});
 async function click(act: string, id: string) {
   switch (act) {
     case "cancel": return panel.close();

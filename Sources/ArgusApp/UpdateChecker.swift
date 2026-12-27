@@ -4,12 +4,8 @@ import OSLog
 
 /// ADR-0035 — lightweight, notify-only update check.
 ///
-/// Deliberately NOT an auto-updater (no Sparkle, no embedded framework, no
-/// signing-key custody): we fetch the latest GitHub release, compare it to the
-/// running version, and at most *tell* the user and open the download page.
-/// Replacing a running, signed bundle in place is precisely the hard problem we
-/// chose not to take on, so this stops at notification. Opt-out via
-/// `autoCheckEnabled` (Settings → General).
+/// Fallback for builds without a release update key. The signed release
+/// channel lives in WorkbenchUpdates. Keep the user's existing check setting.
 enum UpdateChecker {
     private static let log = Logger(subsystem: "com.kairong.argus", category: "update")
 

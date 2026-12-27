@@ -12,6 +12,7 @@ import { Routing } from "./routing";
 import { demoProbe } from "./health";
 import { launch } from "./scopes";
 import { checkPreview } from "./preview-check";
+import { attachMenu } from "./native-menu";
 
 const headers = {
   "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff", "X-Frame-Options": "DENY",
@@ -167,7 +168,7 @@ if (import.meta.main) {
   const args = process.argv.slice(2);
   const preview = !!embedded || args[0] === "--preview";
   if (!embedded && preview) args.shift();
-  if (preview && args[0] === "run") process.exit(await launch(args.slice(1)));
+  if (args[0] === "run") process.exit(await launch(args.slice(1)));
   if (preview && (args.length > 1 || !["demo", "start", "--check"].includes(args[0] ?? "demo"))) {
     console.log("Argus Workbench · Public Preview 1\n" +
       "argus-preview [demo]      Offline demo (default)\n" +
@@ -219,6 +220,7 @@ if (import.meta.main) {
       process.stdout.write(app.url + "\n");
       announced = true;
       announce(enabled);
+      attachMenu(desk);
     } else {
       console.log("Argus Workbench" + (preview ? " · Public Preview 1" : "") + (demo ? " · DEMO" : " · LOCAL") +
         "\n" + app.url + "\n仅限本机访问，请勿分享此链接。按 Ctrl+C 停止。");

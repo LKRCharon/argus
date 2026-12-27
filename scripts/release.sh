@@ -29,6 +29,17 @@ ZIP="$ROOT/build/Argus-$VERSION.zip"
 TAG="v$VERSION"
 
 echo "==> Releasing Argus $VERSION ($TAG) to $REPO"
+if [[ -n "${ARGUS_SPARKLE_DIR:-}" ]]; then
+  if [[ "$REPO" != "LKRCharon/argus" || "${ARGUS_SKIP_NOTARIZE:-0}" == "1" ||
+        ! -x "$ARGUS_SPARKLE_DIR/bin/generate_appcast" || ! -x "$ARGUS_SPARKLE_DIR/bin/generate_keys" ]]; then
+    echo "Sparkle releases require notarization, the official repository and Sparkle distribution tools." >&2
+    exit 1
+  fi
+  if [[ -z "${ARGUS_SPARKLE_PUBLIC_KEY:-}" || "$("$ARGUS_SPARKLE_DIR/bin/generate_keys" -p)" != "$ARGUS_SPARKLE_PUBLIC_KEY" ]]; then
+    echo "The configured update key does not match the signing keychain." >&2
+    exit 1
+  fi
+fi
 
 echo "==> Building"
 "$ROOT/scripts/build.sh"
@@ -64,12 +75,24 @@ fi
 
 SHA="$(shasum -a 256 "$ZIP" | awk '{print $1}')"
 echo "==> sha256: $SHA"
+ASSETS=("$ZIP")
+if [[ -n "${ARGUS_SPARKLE_DIR:-}" ]]; then
+  FEED="$ROOT/build/updates"
+  mkdir -p "$FEED"
+  cp "$ZIP" "$FEED/"
+  "$ARGUS_SPARKLE_DIR/bin/generate_appcast" \
+    --download-url-prefix "https://github.com/$REPO/releases/download/$TAG/" "$FEED"
+  test -s "$FEED/appcast.xml"
+  grep -q 'sparkle:edSignature=' "$FEED/appcast.xml"
+  grep -Fq "https://github.com/$REPO/releases/download/$TAG/Argus-$VERSION.zip" "$FEED/appcast.xml"
+  ASSETS+=("$FEED/appcast.xml")
+fi
 
 echo "==> GitHub release $TAG"
 if gh release view "$TAG" --repo "$REPO" >/dev/null 2>&1; then
-  gh release upload "$TAG" "$ZIP" --repo "$REPO" --clobber
+  gh release upload "$TAG" "${ASSETS[@]}" --repo "$REPO" --clobber
 else
-  gh release create "$TAG" "$ZIP" --repo "$REPO" \
+  gh release create "$TAG" "${ASSETS[@]}" --repo "$REPO" --target "$(git -C "$ROOT" rev-parse HEAD)" \
     --title "Argus $VERSION" \
     --notes "See CHANGELOG.md. Menu-bar app: keep macOS awake while agents work; sleep safely when conditions degrade."
 fi

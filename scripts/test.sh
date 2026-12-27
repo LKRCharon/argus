@@ -29,6 +29,11 @@ swiftc -target "$TARGET" \
 echo "==> Running policy tests"
 "$TMP/argus_policytests"
 
+echo "==> Testing Workbench route selection and recovery"
+swiftc -target "$TARGET" -o "$TMP/workbench-tests" \
+    "$ROOT/Sources/ArgusApp/WorkbenchRoutes.swift" "$ROOT/Tests/WorkbenchRouteTests.swift"
+"$TMP/workbench-tests"
+
 # ── Helper protocol tests (added by a sibling branch) ─────────────────────
 # Guarded: absent in this worktree (skipped), runs automatically after merge.
 if [ -f "$ROOT/Tests/HelperProtocolTests.swift" ]; then

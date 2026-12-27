@@ -508,3 +508,16 @@
 "monitor.codex.resets" = "%@ 后重置";
 "monitor.codex.asOf" = "%@ 前的数据";
 "monitor.codex.credits" = "余额 %@";
+
+/* API Workbench */
+"menu.apiRoutes" = "API 路由";
+"gateway.starting" = "正在启动…";
+"gateway.offline" = "已离线 · 打开工作台重试";
+"gateway.online" = "网关运行中";
+"gateway.empty" = "前往工作台接入客户端";
+"gateway.keep" = "保持工作台在后台运行";
+"gateway.confirm" = "后续请求可能将对话历史和工具结果发送给这个供应商。正在处理的请求仍使用原路由。";
+"gateway.switch" = "切换供应商";
+"gateway.switchFailed" = "路由不可用，请重新打开工作台检查当前配置。";
+"general.tip.signedUpdates" = "检查签名更新。开启自动安装后，退出 Argus 时会应用已下载的更新。";
+"general.autoInstall" = "退出时自动安装签名更新";

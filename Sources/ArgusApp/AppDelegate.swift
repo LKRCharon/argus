@@ -264,9 +264,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if !self.presentInstallLocationAlertIfNeeded() { self.presentApprovalOnboardingIfNeeded() }
         }
 
-        // ADR-0035 — notify-only update check (throttled to once/24h, opt-out).
-        // Deferred so launch completes first; never blocks, downloads, or installs.
-        DispatchQueue.main.async { UpdateChecker.checkInBackgroundIfDue() }
+        // Only one updater owns the schedule. Source and ad-hoc builds retain
+        // the lightweight GitHub notifier.
+        DispatchQueue.main.async {
+            if !WorkbenchUpdates.start(checks: UpdateChecker.autoCheckEnabled) {
+                UpdateChecker.checkInBackgroundIfDue()
+            }
+        }
 
         // Remote sync bridge. Constructed eagerly (the Sync pane holds a
         // reference); it re-spawns the daemon at launch only when the user had

@@ -41,6 +41,18 @@ echo "==> Cleaning"
 rm -rf "$ROOT/build"
 mkdir -p "$MACOS_DIR" "$RES_DIR" "$LD_DIR"
 
+# Optional release-only updater. Never give a development bundle an install
+# channel. Use an unpacked, verified Sparkle distribution outside build/.
+UPDATE_FLAGS=()
+if [[ -n "${ARGUS_SPARKLE_DIR:-}" || -n "${ARGUS_SPARKLE_PUBLIC_KEY:-}" ]]; then
+    if [[ "$SIGN_ID" == "-" || ! -d "${ARGUS_SPARKLE_DIR:-}/Sparkle.framework" ||
+          ! "${ARGUS_SPARKLE_PUBLIC_KEY:-}" =~ ^[A-Za-z0-9+/]{43}=$ ]]; then
+        echo "Signed updates require Developer ID, ARGUS_SPARKLE_DIR and ARGUS_SPARKLE_PUBLIC_KEY." >&2
+        exit 1
+    fi
+    UPDATE_FLAGS=(-DARGUS_SPARKLE -F "$ARGUS_SPARKLE_DIR" -framework Sparkle -Xlinker -rpath -Xlinker '@executable_path/../Frameworks')
+fi
+
 echo "==> Compiling helper"
 # The daemon's embedded Info.plist (SMJobBless reads CFBundleIdentifier from
 # __TEXT,__info). Generate it next to the build products: this used to come
@@ -98,6 +110,7 @@ echo "==> Compiling app"
 # ADR-0037 S1 — link the shim .o, import its clean header as the Swift bridging
 # header, and pin -framework CoreGraphics (the shim's mirror/reconfig calls).
 swiftc -O -target "$TARGET" \
+    ${UPDATE_FLAGS[@]+"${UPDATE_FLAGS[@]}"} \
     -framework AppKit -framework Foundation -framework ServiceManagement -framework IOKit -framework WebKit \
     -framework CoreGraphics \
     -framework SwiftUI -framework Charts \
@@ -111,6 +124,22 @@ rm -f "$VD_SHIM_O"
 
 echo "==> Assembling bundle"
 cp "$ROOT/Resources/App-Info.plist" "$APP/Contents/Info.plist"
+if [[ -n "${ARGUS_SPARKLE_DIR:-}" ]]; then
+    INFO="$APP/Contents/Info.plist"
+    /usr/bin/plutil -insert SUFeedURL -string 'https://github.com/LKRCharon/argus/releases/latest/download/appcast.xml' "$INFO"
+    /usr/bin/plutil -insert SUPublicEDKey -string "$ARGUS_SPARKLE_PUBLIC_KEY" "$INFO"
+    /usr/bin/plutil -insert SURequireSignedFeed -bool YES "$INFO"
+    /usr/bin/plutil -insert SUEnableAutomaticChecks -bool NO "$INFO"
+    /usr/bin/plutil -insert SUAutomaticallyUpdate -bool NO "$INFO"
+    FRAMEWORK="$APP/Contents/Frameworks/Sparkle.framework"
+    mkdir -p "$APP/Contents/Frameworks"
+    ditto "$ARGUS_SPARKLE_DIR/Sparkle.framework" "$FRAMEWORK"
+    EMBEDDED="$FRAMEWORK/Versions/B"
+    for nested in XPCServices/Installer.xpc XPCServices/Downloader.xpc Autoupdate Updater.app; do
+        codesign --force --sign "$SIGN_ID" --timestamp --options runtime --preserve-metadata=entitlements "$EMBEDDED/$nested"
+    done
+    codesign --force --sign "$SIGN_ID" --timestamp --options runtime "$FRAMEWORK"
+fi
 cp "$ROOT/Resources/com.kairong.argus.helper.plist" \
     "$LD_DIR/com.kairong.argus.helper.plist"
 printf 'APPL????' > "$APP/Contents/PkgInfo"

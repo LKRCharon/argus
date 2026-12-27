@@ -507,3 +507,16 @@
 "monitor.codex.resets" = "%@ 후 초기화";
 "monitor.codex.asOf" = "%@ 전 기준";
 "monitor.codex.credits" = "항목 %@";
+
+/* API Workbench */
+"menu.apiRoutes" = "API 라우팅";
+"gateway.starting" = "시작 중…";
+"gateway.offline" = "오프라인 · 작업 공간을 열어 재시도";
+"gateway.online" = "게이트웨이 실행 중";
+"gateway.empty" = "작업 공간에서 클라이언트 연결";
+"gateway.keep" = "작업 공간 백그라운드 실행 유지";
+"gateway.confirm" = "다음 요청부터 대화 내역과 도구 결과가 이 제공자에게 전송될 수 있습니다. 진행 중인 요청은 기존 경로를 유지합니다.";
+"gateway.switch" = "제공자 전환";
+"gateway.switchFailed" = "경로를 사용할 수 없습니다. 작업 공간을 다시 열어 설정을 확인하세요.";
+"general.tip.signedUpdates" = "서명된 업데이트를 확인합니다. 자동 설치를 켜면 Argus 종료 시 다운로드한 업데이트가 적용됩니다.";
+"general.autoInstall" = "종료 시 서명된 업데이트 설치";
