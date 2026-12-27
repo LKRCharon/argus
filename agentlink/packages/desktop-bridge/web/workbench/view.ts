@@ -10,6 +10,7 @@ import type { Routing } from "../../src/workbench/routing";
 import type { LocalApi } from "../../src/workbench/local-api";
 
 export type State = ReturnType<Workbench["state"]> & ReturnType<Routing["status"]> & {
+  diagnostics: ReturnType<LocalApi["diagnostics"]["status"]>;
   demo: boolean; fleet: boolean; fleetError: boolean; gateway: ReturnType<LocalApi["status"]>;
 };
 export const names = { codex: "Codex", claude: "Claude Code", agy: "Antigravity", dsh: "DeepSeek Harness" };
@@ -178,6 +179,24 @@ function gateway(s: State, t: Tool) {
     <p class="hint">${i(SlidersHorizontal)}按配置设置费率和月请求上限。仅估算已返回用量且已设费率的请求，实际费用以供应商账单为准。</p>`;
 }
 
+function diagnostics(s: State) {
+  const labels = { catalog: "模型目录", text: "短文本", stream: "流式首字", context: "多轮回忆", tool: "工具参数", result: "结果回传" };
+  const status = { ready: "已列出", unlisted: "未列出", unsupported: "接口不支持", denied: "鉴权失败",
+    limited: "请求受限", unavailable: "服务异常", timeout: "超时", network: "连接失败", passed: "通过",
+    mismatch: "内容不符", invalid: "响应异常", not_streaming: "未收到流", budget: "本机限额", skipped: "跳过", truncated: "输出截断" };
+  return `<div class="sectionTitle"><h2>兼容性检查</h2><small>${s.demo ? "模拟数据" : "按次确认 · 可能计费"}</small></div>` +
+    s.providers.map(p => {
+      const r = s.diagnostics.find(d => d.id === p.id);
+      return `<div class="sheet diagnosis"><div class="row">${i(Gauge)}<div class="label"><strong>${h(p.name)} · ${h(p.model)}</strong>
+        <small>${h(p.host)} · ${r ? date(r.at) : "尚未检查"}</small></div>
+        ${button("diagnose", s.demo ? "模拟检查" : "检查兼容性", Activity, "swap", p.id)}</div>
+        ${r ? `<div class="checks">${r.checks.map(c => `<div><small>${labels[c.test]}</small>
+          <b class="${c.status === "passed" || c.status === "ready" ? "good" : c.status === "skipped" ? "" : "failed"}">${status[c.status]}</b>
+          <small>${c.status === "skipped" ? "—" : (c.http && c.http !== 200 ? "HTTP " + c.http + " · " : "") + (c.first ?? c.ms) + " ms"}</small></div>`).join("")}</div>` : ""}</div>`;
+    }).join("") +
+    `<p class="hint">${i(ShieldCheck)}仅发送合成测试。首字记录首段可见文本到达时间，多轮回忆使用约 4 KB 样本，不能推断最大上下文长度。结果仅本次启动有效。</p>`;
+}
+
 function routing(s: State, t: Tool) {
   const policy = s.policies.find(w => w.tool === t);
   const primary = s.providers.find(p => p.id === s.active[t]);
@@ -205,7 +224,7 @@ function routing(s: State, t: Tool) {
     <p>${policy ? h(policy.detail) : "每分钟检查一次。主用连续失败 3 次且备用模型可用时，自动备份并切换一次。"}${watching ? `<span>探测连续失败 ${policy!.failures} 次${s.links[t] ? " · 请求连续失败 " + policy!.requestFailures + " 次" : ""}</span>` : ""}</p>
     </div><div class="sectionTitle"><h2>模型列表响应时间</h2></div>
     <div class="sheet">${rows || blank(Gauge, "尚无可测速的供应商", "请先导入兼容配置。", button("nav", "前往供应商", ArrowRight, "", "providers"))}</div>
-    <p class="hint">${i(ShieldCheck)}读取模型目录，不发送聊天内容。这里的耗时不能代表首字延迟或生成速度。</p>`;
+    <p class="hint">${i(ShieldCheck)}读取模型目录，不发送聊天内容。这里的耗时不能代表首字延迟或生成速度。</p>` + diagnostics(s);
 }
 
 function resources(page: "mcp" | "skill" | "prompt", s: State) {

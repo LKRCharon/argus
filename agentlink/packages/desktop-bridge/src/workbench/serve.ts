@@ -38,7 +38,7 @@ export async function serve(desk: Workbench, fleet: Fleet | null, demo: boolean,
   const pending = new Map<string, { expires: number; plan: Plan }>();
   const routes = new Routing(desk, demo ? demoProbe : undefined);
   const api = new LocalApi(desk, {
-    activity,
+    activity, demo,
     result: (t, id, status) => routes.observe(t, id, status),
     invoke: demo ? async (_url, _init, p) => {
       const text = p.model, usage = { input_tokens: 1240, output_tokens: 320 };
@@ -62,7 +62,8 @@ export async function serve(desk: Workbench, fleet: Fleet | null, demo: boolean,
   cleanup.unref();
   async function request(path: string, body: Record<string, any>) {
     purge();
-    if (path === "state") return { ...desk.state(), ...routes.status(), gateway: api.status(), demo, fleet: !!fleet, fleetError };
+    if (path === "state") return { ...desk.state(), ...routes.status(), gateway: api.status(),
+      diagnostics: api.diagnostics.status(), demo, fleet: !!fleet, fleetError };
     if (demo && path === "gateway-demo") {
       const t = tool.parse(body.tool);
       const g = desk.vault.load().state.gateway;
@@ -94,7 +95,9 @@ export async function serve(desk: Workbench, fleet: Fleet | null, demo: boolean,
     if (path === "plan") {
       const { action, revision } = body;
       let plan: Plan;
-      if (action?.op === "measure" || action?.op === "watch") {
+      if (action?.op === "diagnose") {
+        plan = api.diagnostics.plan(action, revision);
+      } else if (action?.op === "measure" || action?.op === "watch") {
         plan = routes.plan(action, revision);
       } else if (action?.op === "dispatch" || action?.op === "handoff") {
         check(fleet, "尚未配置执行端。");
