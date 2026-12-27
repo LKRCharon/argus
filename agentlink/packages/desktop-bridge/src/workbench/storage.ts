@@ -11,7 +11,7 @@ type Change = { path: string; before: string | null; after: string | null };
 type Undo = { id: string; when: number; label: string; files: Change[]; resources: Resource[] };
 type State = { profiles: Saved[]; resources: Resource[]; history: Undo[]; pending?: Change[] };
 
-function guard(path: string) {
+export function guard(path: string) {
   const root = parse(path).root;
   let at = root;
   for (const part of path.slice(root.length).split(sep)) {

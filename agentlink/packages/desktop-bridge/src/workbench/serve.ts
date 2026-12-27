@@ -39,7 +39,7 @@ export async function serve(desk: Workbench, fleet: Fleet | null, demo: boolean,
       const intent = pending.get(body.id);
       check(intent, "预览已过期或已使用，请重新预览。");
       pending.delete(body.id);
-      return await intent.plan.run();
+      return await intent.plan.run(body.ids);
     }
     if (path === "plan") {
       const { action, revision } = body;
@@ -54,7 +54,7 @@ export async function serve(desk: Workbench, fleet: Fleet | null, demo: boolean,
       check(pending.size < 64, "未完成的预览过多，请稍后再试。");
       const id = randomUUID();
       pending.set(id, { plan, expires: Date.now() + 120_000 });
-      return { id, title: plan.title, notes: plan.notes, paths: plan.paths };
+      return { id, title: plan.title, notes: plan.notes, paths: plan.paths, choices: plan.choices };
     }
     check(fleet, "尚未配置执行端。");
     if (path === "fleet") return fleet.status();
@@ -95,7 +95,7 @@ if (import.meta.main) {
   const home = realpathSync(demo ? mkdtempSync(join(tmpdir(), "argus-demo-")) : homedir());
   if (demo) process.on("exit", () => rmSync(home, { recursive: true, force: true }));
   try {
-    const desk = new Workbench(roots(home, demo ? {} : process.env));
+    const desk = new Workbench(roots(home, demo ? {} : process.env), demo ? undefined : process.env.ARGUS_CC_SWITCH_DB);
     let fleet: Fleet | null = null, fleetError = false;
     if (demo) fleet = seed(desk);
     else {
