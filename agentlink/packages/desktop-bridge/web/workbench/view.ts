@@ -8,6 +8,7 @@ import type { Tool } from "../../src/workbench/schema";
 import type { Workbench } from "../../src/workbench/workbench";
 import type { Routing } from "../../src/workbench/routing";
 import type { LocalApi } from "../../src/workbench/local-api";
+import { dimensions, summarize, type Dimension } from "./usage";
 
 export type State = ReturnType<Workbench["state"]> & ReturnType<Routing["status"]> & {
   diagnostics: ReturnType<LocalApi["diagnostics"]["status"]>;
@@ -22,6 +23,7 @@ export const pages = {
   routing: ["测速与切换", Gauge],
   gateway: ["API 网关", Router],
   scopes: ["项目与会话", Terminal],
+  usage: ["用量与预算", Activity],
   prompt: ["提示词", BookOpenText], fleet: ["执行设备", Network], history: ["备份与回滚", History],
 } as const;
 export type Page = keyof typeof pages;
@@ -45,7 +47,7 @@ export const date = (when: number | string) => new Date(when).toLocaleString("zh
 });
 
 function navigation(page: Page, s: State) {
-  const groups: [string, Page[]][] = [["工作台", ["providers", "gateway", "scopes", "routing", "fleet"]], ["共享资源", ["mcp", "skill", "prompt"]], ["本机", ["history"]]];
+  const groups: [string, Page[]][] = [["工作台", ["providers", "gateway", "scopes", "routing", "usage", "fleet"]], ["共享资源", ["mcp", "skill", "prompt"]], ["本机", ["history"]]];
   return `<aside><div class="brand"><img width="34" height="34" src="/icon.png" alt="">Argus<small>LOCAL</small></div>
     <nav>${groups.map(([name, items]) => `<span class="eyebrow">${name}</span>${items.map(k => {
       const [title, icon] = pages[k];
@@ -53,7 +55,7 @@ function navigation(page: Page, s: State) {
         k === "gateway" ? Object.keys(s.links).length :
         k === "scopes" ? s.scopes.length :
         k === "routing" ? s.policies.filter(v => v.status === "watching").length :
-        k === "fleet" ? null : s.resources.filter(v => v.kind === k).length;
+        k === "fleet" || k === "usage" ? null : s.resources.filter(v => v.kind === k).length;
       return `<button data-act="nav" data-id="${k}" aria-current="${k === page ? "page" : "false"}">${i(icon)}${title}${count ? `<small>${count}</small>` : ""}</button>`;
     }).join("")}`).join("")}</nav>
     <div class="foot">${i(LockKeyhole)}<div>${s.demo ? "演示环境" : "仅限本机"}<small>${s.demo ? "独立样例数据" : "127.0.0.1"}</small></div></div></aside>`;
@@ -106,6 +108,52 @@ function providers(s: State, t: Tool, all: boolean) {
       button("add", "添加供应商", Plus))}<p id="noMatch" hidden>没有匹配的配置</p></div>
     <p class="hint">${i(ShieldCheck)}${link ? "下一次请求使用新上游，已开始的回复继续完成。" :
       "直连切换后可能需要重启。接入 API 网关后可热切换。" + (t === "dsh" ? "请在 DSH 内选中模型。" : "")}</p>`;
+}
+
+function usage(s: State, dimension: Dimension) {
+  const { today, month } = s.gateway;
+  const { total, groups, days, targets } = summarize(s, dimension);
+  const count = (n: number) => n.toLocaleString("zh-CN");
+  const usd = (v: number) => "$" + v.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 6 });
+  const peak = Math.max(1, ...days.map(d => d.requests));
+  const strips = days.map((d, index) => {
+    const height = Math.max(2, d.requests * 82 / peak);
+    const label = d.day + " · " + d.requests + " 次 · " + (d.priced ? usd(d.usd) : "无估价");
+    return `<g><title>${h(label)}</title><rect x="${index * 22 + 3}" y="${89 - height}" rx="3" width="15" height="${height}"
+      fill="${d.requests ? d.day === today ? "var(--ok)" : "var(--accent)" : "var(--line)"}"/>
+      ${index === 0 || (index + 1) % 5 === 0 ? `<text x="${index * 22 + 10}" y="108" text-anchor="middle">${index + 1}</text>` : ""}</g>`;
+  }).join("");
+  const metric = (title: string, n: string, hint: string) =>
+    `<div><small>${title}</small><b>${n}</b><small>${hint}</small></div>`;
+  const progress = (name: string, used: number, limit?: number | null) => `<div><small>${name} · ${limit ? "已占用" : "无限额"}</small>
+    <strong class="${limit && used >= limit ? "danger" : ""}">${usd(used)}${limit ? " / " + usd(limit) : ""}</strong>
+    ${limit ? `<progress aria-label="${name}占用" max="${limit}" value="${Math.min(used, limit)}"></progress>` : ""}</div>`;
+  const rows = targets.map(v => {
+    const b = s.budgets[v.id];
+    return `<div class="row costRow"><div class="label"><strong title="${h(v.title)}">${h(v.title)}</strong>
+      <small>${b ? "每次预留 " + usd(b.reserve) : "未设置预算"}</small></div>
+      ${progress("今日", v.now, b?.daily)}${progress("本月", v.month, b?.monthly)}
+      ${button("budget", "设置预算", SlidersHorizontal, "icon quiet", v.id)}</div>`;
+  }).join("");
+  const detail = groups.map(g => `<div class="row costRow">
+    <div class="label"><strong title="${h(g.title)}">${h(g.title)}</strong><small>${h(g.detail)}${g.detail ? " · " : ""}${count(g.requests)} 次 · ${count(g.errors)} 异常</small></div>
+    <div><strong>${g.measured ? count(g.input) + " 入" : "未知"}</strong><small>${g.measured ? count(g.output) + " 出" : "无用量"}</small></div>
+    <div><strong>${g.priced ? usd(g.usd) : "—"}</strong><small>${g.priced} / ${g.requests} 已估价</small></div>
+    ${dimension === "profile" && g.detail ? button("pricing", "费率与上限", SlidersHorizontal, "icon quiet", g.key) : ""}</div>`).join("");
+  return `<div class="sheet insight"><div class="figures">
+    ${metric("本月估算费用", total.priced ? usd(total.usd) : "—", total.priced + " / " + total.requests + " 已估价")}
+    ${metric("请求次数", count(total.requests), count(total.errors) + " 次异常")}
+    ${metric("已知 Token", total.measured ? count(total.input + total.output) : "—", (total.requests - total.measured) + " 次用量未知")}
+    ${metric("预算预留", usd(total.held), "在途或未结算")}</div>
+    <div class="routeHeading"><h2>每日请求</h2><span class="spacer"></span><small>${month} · UTC</small></div>
+    <svg class="trend" role="img" aria-label="每日请求，本月峰值 ${peak} 次" viewBox="0 0 ${days.length * 22} 116">${strips}</svg>
+    </div><div class="sectionTitle"><h2>预算</h2><small>已占用含预留</small></div><div class="sheet">${rows}</div>
+    <p class="hint">${i(ShieldCheck)}余额不足或未设费率时，已启用预算的请求会在本机被拦截。实际用量可能超出预留。费用仅供参考，直连流量不计入。</p>
+    <div class="sectionTitle"><h2>费用明细</h2></div><div class="filter costFilter">${Object.entries(dimensions).map(([k, name]) =>
+      `<button data-act="dimension" data-id="${k}" aria-pressed="${k === dimension}">${name}</button>`).join("")}</div>
+    <div class="sheet">${detail || blank(Activity, "本月还没有记录", s.demo ? "在 API 网关接入任一供应商，点击模拟请求。" : "接入网关后在工具中发送请求。",
+      button("nav", "前往网关", ArrowRight, "", "gateway"))}</div>
+    ${groups.some(g => !g.priced || g.priced < g.requests) ? `<p class="hint">${i(SlidersHorizontal)}前往 API 网关或供应商明细设置费率，仅对后续请求生效。旧版数据计入当月总数，缺少日期时不纳入日趋势。</p>` : ""}`;
 }
 
 function scopes(s: State, t: Tool) {
@@ -262,18 +310,19 @@ function fleet(s: State) {
       "在启动前设置 ARGUS_COLLAB_DEVICES，或使用现有 Argus 网关的设备清单。")}</div>`;
 }
 
-export function layout(page: Page, s: State, t: Tool, all: boolean) {
+export function layout(page: Page, s: State, t: Tool, all: boolean, dimension: Dimension = "bucket") {
   const section = pages[page][0];
   const actions = page === "providers" ? `<div class="actions">${button("migrate", "从 CC Switch 导入", ArrowDownToLine)}${button("add", "添加供应商", Plus, "primary")}</div>` :
     page === "routing" ? button("measure-all", "批量测速", Activity, "primary") :
     page === "gateway" ? button("nav", "设置自动切换", Gauge, "", "routing") :
     page === "scopes" ? button("scope-create", "新建独立路由", Plus, "primary") :
+    page === "usage" ? button("budget", "全局预算", SlidersHorizontal, "primary", "all") :
     page === "history" ? "" : page === "fleet" ? s.fleet ? button("dispatch", "派发任务", ArrowUpRight, "primary") : "" :
     button("new", "新建" + section, Plus, "primary");
   return navigation(page, s) + `<main><div class="top">${i(HardDrive)}本机工作台${i(ChevronRight)}<b>${section}</b>
     <div class="spacer"></div>${s.demo ? '<span class="demo">演示模式 · 请勿输入真实密钥</span>' : ""}
     ${button("refresh", "刷新", RefreshCw, "icon quiet")}</div>
     <div class="content"><div class="title"><h1>${section}</h1>${actions}</div>
-    ${page === "providers" ? providers(s, t, all) : page === "history" ? history(s) :
+    ${page === "providers" ? providers(s, t, all) : page === "history" ? history(s) : page === "usage" ? usage(s, dimension) :
       page === "gateway" ? gateway(s, t) : page === "scopes" ? scopes(s, t) : page === "routing" ? routing(s, t) : page === "fleet" ? fleet(s) : resources(page, s)}</div></main>`;
 }

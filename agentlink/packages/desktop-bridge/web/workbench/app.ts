@@ -2,6 +2,7 @@ import { Check, FileText, ShieldCheck, X } from "lucide";
 import type { Tool, Resource } from "../../src/workbench/schema";
 import type { Plan } from "../../src/workbench/workbench";
 import type { Machine } from "../../src/workbench/fleet";
+import type { Dimension } from "./usage";
 import { accepts, button, clients, devices, h, i, layout, names, pages, protocols, type Page, type State } from "./view";
 
 const app = document.querySelector<HTMLElement>("#app")!;
@@ -12,6 +13,7 @@ if (token) sessionStorage.setItem("argus-workbench", token);
 history.replaceState(null, "", location.pathname);
 
 let page: Page = "providers", tool: Tool = "codex", all = false, state: State, busy = false;
+let dimension: Dimension = "bucket";
 let machines: Machine[] = [], generation = 0, hideToast: number;
 let receipt = sessionStorage.getItem("argus-receipt");
 type Result = { message: string; id?: string; workspace?: string; handoffKey?: string };
@@ -147,6 +149,17 @@ function scopeForm(id?: string) {
     field("上游模型", `<select name="id">${choices.map(p => option(p.id, p.name + " · " + p.model + " / " + protocols[p.protocol])).join("")}</select>`),
     "预览", scope ? "scope-switch" : "scope-create");
 }
+function budget(target: string) {
+  const b = state.budgets[target], s = state.scopes.find(v => v.group === target);
+  const value = (k: "daily" | "monthly" | "reserve") => input(k, k === "reserve" ? "必填" : "留空不限",
+    String(b?.[k] ?? (k === "reserve" ? 0.05 : "")), 'type="number" min="0.000001" max="1000000" step="any"');
+  dialog("设置预算", `<p>${h(target === "all" ? "全部流量" : s?.project || s?.name || "已撤销")}</p>` +
+    input("target", "", target, 'type="hidden"') +
+    field("每日限额 · 美元", value("daily")) + field("每月限额 · 美元", value("monthly")) +
+    field("单次预留 · 美元", value("reserve")) +
+    "<p>填入至少一项限额，预留不超过限额。两项限额均留空可关闭预算。请先设置费率。实际费用可能超过预留。</p>",
+    "预览", "budget");
+}
 function pricing(id: string) {
   const p = state.providers.find(v => v.id === id);
   if (!p) throw Error("请先刷新配置。");
@@ -192,6 +205,13 @@ async function submit(form: HTMLFormElement) {
     await preview({ op, tool, name: value("name"), project: value("project") || undefined, id: value("id") });
   } else if (op === "scope-switch") {
     await preview({ op, scope: value("scope"), id: value("id") });
+  } else if (op === "budget") {
+    const daily = Number(value("daily")) || null, monthly = Number(value("monthly")) || null;
+    const reserve = Number(value("reserve"));
+    if ((daily || monthly) && (!reserve || reserve > Math.min(daily ?? Infinity, monthly ?? Infinity)))
+      throw Error("请填写不超过限额的单次预留。");
+    if (!daily && !monthly && !state.budgets[value("target")]) throw Error("至少填写一项限额。");
+    await preview({ op, target: value("target"), budget: daily || monthly ? { daily, monthly, reserve } : null });
   } else if (op === "pricing") {
     const number = (key: string) => value(key) ? Number(value(key)) : null;
     const rates = { input: number("input"), output: number("output"), requests: number("requests") };
@@ -229,7 +249,7 @@ async function fleetStatus() {
   }
 }
 function draw() {
-  app.innerHTML = layout(page, state, tool, all);
+  app.innerHTML = layout(page, state, tool, all, dimension);
   const job = document.getElementById("job");
   if (job && receipt) job.innerHTML = `<div class="row">${i(Check)}<div class="label">最近的 Codex 任务<small>${h(receipt)}</small></div>${button("receipt", "查询状态")}</div>`;
   if (job) void fleetStatus();
@@ -251,6 +271,8 @@ async function click(act: string, id: string) {
     case "gateway-bind": case "switch": return preview({ op: act, tool, id });
     case "gateway-unbind": case "scan": return preview({ op: act, tool });
     case "pricing": return pricing(id);
+    case "budget": return budget(id);
+    case "dimension": dimension = id as Dimension; return draw();
     case "scope-create": return scopeForm();
     case "scope-switch": return scopeForm(id);
     case "scope-delete": return preview({ op: act, scope: id });
@@ -290,7 +312,7 @@ app.addEventListener("input", e => {
 });
 window.setInterval(() => { if (page === "fleet" && !document.hidden && !panel.open) void fleetStatus(); }, 30000);
 window.setInterval(() => {
-  const live = page === "gateway" || page === "scopes";
+  const live = page === "gateway" || page === "scopes" || page === "usage";
   if (busy || !state || (!live && !state.policies.some(w => w.status === "watching")) || document.hidden || panel.open) return;
   if (page === "providers" && document.activeElement?.id === "query") return;
   void work(async () => {

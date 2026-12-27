@@ -76,7 +76,12 @@ export async function serve(desk: Workbench, fleet: Fleet | null, demo: boolean,
         body: JSON.stringify({ model: b.model, input: "demo", messages: [{ role: "user", content: "demo" }],
           contents: [{ role: "user", parts: [{ text: "demo" }] }] }),
       });
-      check(r.ok, r.status === 429 ? "此配置已达到本月请求上限。" : "演示请求失败。");
+      if (r.status === 429) {
+        const { error } = await r.json() as { error?: { code?: string } };
+        throw new Notice(error?.code === "argus_missing_rates" ? "启用预算前请先设置上游费率。" :
+          error?.code === "argus_monthly_request_limit" ? "此配置已达到本月请求上限。" : "本机预算不足，未转发请求。");
+      }
+      check(r.ok, "演示请求失败。");
       const v = await r.json() as any;
       const model = v.output?.[0]?.content?.[0]?.text ?? v.content?.[0]?.text ??
         v.choices?.[0]?.message?.content ?? v.candidates?.[0]?.content?.parts?.[0]?.text;

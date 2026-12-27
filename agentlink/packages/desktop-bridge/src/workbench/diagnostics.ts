@@ -113,9 +113,9 @@ export class Diagnostics {
   private async generate(port: number, p: Saved, step: Step, item: TestResult, previous?: Call): Promise<Call | undefined> {
     const token = code(), stream = step === "stream", target = endpoint(port, p, stream);
     const body = JSON.stringify(encodeConversation(p, payload(step, token, previous), stream));
-    const rates = this.desk.vault.load().state.rates?.[p.id];
-    const ticket = this.meter.take("diagnostic", p.id, rates);
-    if (!ticket) { item.status = "budget"; return; }
+    const { rates, budgets } = this.desk.vault.load().state;
+    const ticket = this.meter.take("diagnostic", p.id, rates?.[p.id], "diagnostic", budgets);
+    if (typeof ticket === "string") { item.status = "budget"; return; }
     const start = performance.now(), signal = AbortSignal.any([this.stop.signal, AbortSignal.timeout(15_000)]);
     let usage: UsageReader | undefined, reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
     try {

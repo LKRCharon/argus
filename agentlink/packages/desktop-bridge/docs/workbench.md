@@ -104,7 +104,18 @@ open ./build/Argus.app
 
 新上游不一定支持原模型的上下文长度、工具定义或签名要求。遇到不兼容时，先切回匹配协议的配置，或用新对话重试。相同协议走原生转发路径。
 
-「费率与上限」按供应商配置汇总本机四个工具的流量。每个 UTC 自然月按生成请求次数限额，在转发前占用一次，失败和中断也计次。达到上限后本机返回 HTTP 429，不触发自动切换。模型目录和计数接口不计次。它不会读取供应商余额或合并跨设备费用。输入输出单价按每百万 Token 美元填写，只影响之后的请求。仅当响应中能解析出完整用量且已配置单价时计入估算。缓存、推理、阶梯价格和未报告用量可能造成差异。`~/.agentlink/workbench/gateway-usage.sqlite` 只保存按月、工具与配置 ID 汇总的数据，不保存正文和密钥。回滚不会清空已用次数。
+### 用量与预算 / Usage and budgets
+
+Use **费率与上限** to set USD per million input and output tokens per provider profile. In **用量与预算**, review this UTC month's usage by project, named session, client, profile or model. Set a global budget and optionally a tighter one per project or session. Reservations are admission controls. A completed call can cost more than its reservation. Use upstream spend controls when an absolute ceiling is required.
+
+「费率与上限」按配置汇总本机四个工具和兼容性检查的流量。每个 UTC 自然月可限制生成请求次数，失败和中断也计次。模型目录和计数接口不计次。输入输出单价按每百万 Token 美元填写，只影响之后的请求。使用量或费率缺失时显示未估价。缓存、推理和阶梯价格可能造成差异。直连流量与其他设备不在本机账本中。
+
+「用量与预算」支持全局、项目、命名会话三种范围。同一项目目录下各工具共享预算，相同名字的独立会话按路由标识分开。兼容性检查使用全局预算。转发前同时检查日限额、月限额和配置的请求上限。本机拒绝返回 HTTP 429，不转发，不触发故障切换。
+
+- 单次预留应按常见任务成本设置。多项预算适用时选最大的预留值。余额不足或启用预算后未配置费率，停止转发。
+- 用量返回后用估价替换预留，实际费用可能超出预留。缺失用量时保留预留到周期结束。跨日请求计入启动日，日期以 UTC 为准。未启用预算时的未知费用无法追补。
+- 两个限额都清空即可解除对应预算。历史不会清零。回滚路由不会回滚独立预算或改写费用。
+- `~/.agentlink/workbench/gateway-usage.sqlite` 存放日期、工具、配置 ID、会话 ID 或项目路径摘要及汇总计数。账本不记录原始路径、正文、工具参数和密钥。旧版月度记录保留为「升级前」分组，计入月限额，不能分摊到每天。撤销路由或移除配置后，无法解析的名称会显示为标识符。
 
 ### 复验热切换
 
