@@ -88,6 +88,9 @@ export function createCollaborationMcpServer(client: CollaborationClient): McpSe
   server.registerTool("argus_handoff_cleanup", {
     title: "Clean up staged workspace handoff", description: "清理目标设备上不再需要的隔离工作区及 git worktree。", inputSchema: z.object({ deviceId, handoffKey: requestId }).strip(), annotations: write,
   }, async ({ deviceId, handoffKey }) => toolCall(() => client.handoffCleanup(deviceId, handoffKey)));
+  server.registerTool("argus_alerts", {
+    title: "Inspect device approvals and alerts", description: "查看所有已配置设备（或指定设备）的待处理审批、超时卡死任务与系统告警。", inputSchema: z.object({ deviceId: deviceId.optional(), unresolvedOnly: z.boolean().optional() }).strip(), annotations: readOnly,
+  }, async ({ deviceId, unresolvedOnly }) => toolCall(() => client.listAlerts(deviceId, unresolvedOnly ?? true)));
   return server;
 }
 

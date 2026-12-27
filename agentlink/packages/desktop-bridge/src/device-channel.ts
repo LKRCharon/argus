@@ -15,7 +15,7 @@ export interface DeviceAdapter {
   execute(operation: DeviceOperation, params: any, context: DeviceContext): Promise<unknown>;
   release(session: string): Promise<void>;
 }
-const mutations = new Set<DeviceOperation>(["desktop.create", "desktop.input", "desktop.interrupt", "desktop.approval", "desktop.select", "agents.start", "agents.input", "agents.interrupt", "view.acquire", "view.input", "view.release"]);
+const mutations = new Set<DeviceOperation>(["desktop.create", "desktop.input", "desktop.interrupt", "desktop.approval", "desktop.alert.action", "desktop.select", "agents.start", "agents.input", "agents.interrupt", "view.acquire", "view.input", "view.release"]);
 
 /** Durable at-most-once dispatch. Unknown means query/check the original App,
  * never execute again. Entries are intentionally not evicted while IDs may replay. */

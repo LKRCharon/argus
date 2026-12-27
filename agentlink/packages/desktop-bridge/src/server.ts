@@ -13,6 +13,7 @@ import {
   applyHandoffResult,
   captureDirtyWorkspace,
 } from "./workspace-handoff";
+import { TelegramInteractiveBridge } from "./alert-hub";
 
 const port = Number(process.env.ARGUS_WEB_PORT ?? 18943);
 const version = "0.4.1";
@@ -21,6 +22,20 @@ const dataRoot = process.env.ARGUS_WEB_DATA ?? desktopDataRoot();
 mkdirSync(dataRoot, { recursive: true, mode: 0o700 });
 const bridge = new DesktopBridge(new Deliveries(join(dataRoot, "delivery.sqlite")), process.env.ARGUS_DESKTOP_SOCKET);
 const handoffs = new WorkspaceHandoffStore(join(dataRoot, "handoffs"));
+let telegramBridge: TelegramInteractiveBridge | null = null;
+if (process.env.ARGUS_TELEGRAM_BOT_TOKEN && process.env.ARGUS_TELEGRAM_CHAT_ID) {
+  telegramBridge = new TelegramInteractiveBridge({
+    botToken: process.env.ARGUS_TELEGRAM_BOT_TOKEN,
+    chatId: process.env.ARGUS_TELEGRAM_CHAT_ID,
+    deviceName: process.env.ARGUS_DEVICE_NAME || process.platform,
+    hub: bridge.alerts,
+    executor: {
+      approve: (tid, reqId, method, decision) => bridge.approval(tid, reqId, method, decision),
+      interrupt: (tid, turnId) => bridge.interrupt(tid, turnId),
+    },
+  });
+  telegramBridge.startPolling();
+}
 const token = randomBytes(32).toString("hex");
 interface Client { threadId?: string; release?: () => void; generation: number; closed: boolean }
 const clients = new Set<ServerWebSocket<Client>>();
@@ -140,12 +155,20 @@ const server = Bun.serve<Client>({
           if (typeof body.handoffKey !== "string") throw new Error("Invalid handoffKey");
           return json(handoffs.cleanup(body.handoffKey));
         }
+        if (path === "/api/alerts/action") {
+          if (body.dismiss === true && typeof body.alertId === "string") {
+            return json(bridge.alerts.dismiss(body.alertId));
+          }
+          if (typeof body.actionId !== "string" || !/^[a-f0-9]{8,64}$/.test(body.actionId)) throw new Error("Invalid alert actionId");
+          return json(await bridge.executeAlertAction(body.actionId));
+        }
         return json({ error: "Not found" }, 404);
       }
       if (request.method !== "GET") return json({ error: "Method not allowed" }, 405);
       if (path === "/api/session") return json({ token, version, transport: "desktop-ipc", platform: process.platform, sendingDefaults });
       if (path === "/api/status") return json({ service: "argus-desktop-web", version, platform: process.platform, desktopConnected: bridge.ipc.connected, observedBroadcastVersion: bridge.ipc.observedBroadcastVersion, release, sendingDefaults });
       if (path === "/api/probe") return json(await bridge.probeCompatibility());
+      if (path === "/api/alerts") return json(bridge.alerts.list({ unresolvedOnly: url.searchParams.get("unresolved") === "1", limit: url.searchParams.has("limit") ? Number(url.searchParams.get("limit")) : undefined }));
       if (path === "/api/agents") return json({ agents: await bridge.agents.listAgents() });
       if (path === "/api/agents/sessions") return json({ sessions: await bridge.agents.listSessions({ agent: (url.searchParams.get("agent") as any) || undefined, limit: url.searchParams.has("limit") ? Number(url.searchParams.get("limit")) : undefined }) });
       if (path === "/api/agents/read") {
@@ -220,6 +243,7 @@ console.log(`Argus Desktop Web listening on http://127.0.0.1:${server.port}`);
 let closing = false;
 async function close() {
   if (closing) return; closing = true;
+  telegramBridge?.close();
   for (const client of clients) client.close();
   server.stop(true); await bridge.close(); process.exit(0);
 }

@@ -75,6 +75,8 @@ export class BrowserDevice {
     const p = url.searchParams;
     const routes: Record<string, [DeviceOperation, any]> = {
       "/api/status": ["desktop.status", {}], "/api/probe": ["desktop.probe", {}], "/api/projects": ["desktop.projects", {}],
+      "/api/alerts": ["desktop.alerts", { ...(p.get("unresolved") === "1" ? { unresolvedOnly: true } : {}), ...(p.get("limit") ? { limit: Number(p.get("limit")) } : {}) }],
+      "/api/alerts/action": ["desktop.alert.action", body],
       "/api/threads": ["desktop.threads", { cursor: p.get("cursor"), projectId: p.get("projectId") }],
       "/api/history": ["desktop.history", { threadId: p.get("threadId"), cursor: p.get("cursor") }],
       "/api/settings": ["desktop.settings", { threadId: p.get("threadId") }],

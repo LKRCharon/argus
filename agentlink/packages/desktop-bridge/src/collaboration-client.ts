@@ -390,4 +390,32 @@ export class CollaborationClient {
     const res = await this.request(this.device(deviceId), "/api/handoff/cleanup", { handoffKey }, false, 30_000);
     return { deviceId, handoffKey, removed: res?.removed === true };
   }
+
+  async listAlerts(deviceId?: string, unresolvedOnly = true): Promise<JsonObject> {
+    const targets = deviceId ? [this.device(deviceId)] : [...this.devices.values()];
+    const query = unresolvedOnly ? "/api/alerts?unresolved=1&limit=30" : "/api/alerts?limit=30";
+    const results = await Promise.all(targets.map(async device => {
+      try {
+        const res = await this.request(device, query, undefined, false, 8_000);
+        return {
+          deviceId: device.id,
+          name: device.name,
+          reachable: true,
+          unresolvedCount: typeof res?.unresolvedCount === "number" ? res.unresolvedCount : 0,
+          stalledTurns: typeof res?.stalledTurns === "number" ? res.stalledTurns : 0,
+          pendingApprovals: Array.isArray(res?.pendingApprovals) ? res.pendingApprovals.slice(0, 20) : [],
+          alerts: Array.isArray(res?.alerts) ? res.alerts.slice(0, 30) : [],
+        };
+      } catch {
+        return { deviceId: device.id, name: device.name, reachable: false, unresolvedCount: 0, stalledTurns: 0, pendingApprovals: [], alerts: [] };
+      }
+    }));
+    return { devices: results };
+  }
+
+  async resolveAlertAction(deviceId: string, actionId: string): Promise<JsonObject> {
+    if (!/^[a-f0-9]{8,64}$/.test(actionId)) throw new Error("审批操作编号无效");
+    const res = await this.request(this.device(deviceId), "/api/alerts/action", { actionId }, false, 20_000);
+    return { deviceId, ...res };
+  }
 }

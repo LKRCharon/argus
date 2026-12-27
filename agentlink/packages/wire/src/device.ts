@@ -33,6 +33,8 @@ export const deviceOperations = {
   "desktop.approval": z.object({ threadId: uuid, requestId: z.union([z.string().max(200), z.number().int()]), method: z.string().min(1).max(200), decision: z.unknown().refine(v => v != null) }).strict(),
   "desktop.delivery": z.object({ id }).strict(),
   "desktop.creation": z.object({ id }).strict(),
+  "desktop.alerts": z.object({ unresolvedOnly: z.boolean().optional(), limit: z.number().int().min(1).max(100).optional() }).strict(),
+  "desktop.alert.action": z.object({ actionId: z.string().min(8).max(64).regex(/^[a-f0-9]+$/).optional(), alertId: z.string().min(4).max(64).optional(), dismiss: z.boolean().optional() }).strict(),
   "agents.list": empty,
   "agents.sessions": z.object({ agent: agentKind.optional(), limit: z.number().int().min(1).max(100).optional() }).strict(),
   "agents.read": z.object({ agent: agentKind, sessionId, limit: z.number().int().min(1).max(30).optional() }).strict(),
@@ -52,7 +54,7 @@ export type DeviceOperation = keyof typeof deviceOperations;
 export const deviceCapabilities = ["desktop.read", "desktop.control", "desktop.approve", "view.read", "view.control"] as const;
 export type DeviceCapability = typeof deviceCapabilities[number];
 export function capabilityFor(op: DeviceOperation): DeviceCapability {
-  if (op === "desktop.approval") return "desktop.approve";
+  if (op === "desktop.approval" || op === "desktop.alert.action") return "desktop.approve";
   if (["desktop.create", "desktop.input", "desktop.interrupt", "desktop.select", "agents.start", "agents.input", "agents.interrupt"].includes(op)) return "desktop.control";
   // Native window enumeration refreshes selection; observers use status only.
   if (["view.windows", "view.acquire", "view.input", "view.release"].includes(op)) return "view.control";

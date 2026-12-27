@@ -9,12 +9,14 @@ import { approvalTarget } from "./requests";
 import { openDesktopThread } from "./platform";
 import { EXPECTED_STREAM_BROADCAST_VERSION, type IpcCompatibilityReport } from "./ipc-probe";
 import { createDefaultMultiAgentRegistry, type MultiAgentRegistry } from "./agent-adapters";
+import { AlertHub } from "./alert-hub";
 
 const pause = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 
 export class DesktopBridge extends EventEmitter {
   readonly ipc: DesktopIpc;
   readonly agents: MultiAgentRegistry;
+  readonly alerts: AlertHub;
   private catalogue = new CodexAppServer();
   private creatorFactory = () => new CodexAppServer();
   private states = new Map<string, { owner: string; revision: number; viewRevision: number; state: Message; view: Message }>();
@@ -29,8 +31,15 @@ export class DesktopBridge extends EventEmitter {
     super();
     this.ipc = new DesktopIpc(socketPath);
     this.agents = createDefaultMultiAgentRegistry(this);
+    this.alerts = new AlertHub();
+    this.alerts.on("alert", alert => this.emit("event", { type: "alert", alert }));
+    this.alerts.on("alert-resolved", alert => this.emit("event", { type: "alert-resolved", alert }));
     this.ipc.on("broadcast", message => this.onBroadcast(message));
-    this.ipc.on("disconnect", () => { this.clearFlushes(); this.states.clear(); this.emit("event", { type: "connection", connected: false }); });
+    this.ipc.on("disconnect", () => {
+      this.clearFlushes(); this.states.clear();
+      this.emit("event", { type: "connection", connected: false });
+      this.alerts.recordEvent({ kind: "connection_lost", severity: "warning", title: "Codex Desktop IPC 连接断开", detail: "等待本机 Codex Desktop 自动重连。", dedupeKey: "ipc-disconnect", cooldownMs: 60_000 });
+    });
     this.ipc.on("connected", () => {
       this.emit("event", { type: "connection", connected: true });
       for (const id of this.subscriptions.keys()) void this.ipc.follow(id, true).catch(() => {});
@@ -118,6 +127,7 @@ export class DesktopBridge extends EventEmitter {
       this.deliveries.observe(desktopTurns(current.state));
       const patches = viewDiff(current.view, view), baseRevision = current.viewRevision;
       current.view = view; current.viewRevision = current.revision;
+      this.alerts.observeView(id, view);
       this.emit("event", { type: "patches", threadId: id, baseRevision, revision: current.viewRevision, patches });
     } catch {
       this.states.delete(id); this.emit("event", { type: "resync", threadId: id });
@@ -131,10 +141,12 @@ export class DesktopBridge extends EventEmitter {
 
   private onBroadcast(message: Message): void {
     if (message.method === "thread-stream-state-changed" && typeof message.version === "number" && message.version !== EXPECTED_STREAM_BROADCAST_VERSION) {
+      const detail = `Codex Desktop stream schema changed (expected v${EXPECTED_STREAM_BROADCAST_VERSION}, got v${message.version}); falling back to app-server history.`;
+      this.alerts.recordEvent({ kind: "ipc_drift", severity: "critical", title: "检测到 Codex IPC 协议版本变化", detail, dedupeKey: `ipc-drift-${message.version}`, cooldownMs: 300_000 });
       this.emit("event", {
         type: "error",
         code: "ipc-stream-version-drift",
-        error: `Codex Desktop stream schema changed (expected v${EXPECTED_STREAM_BROADCAST_VERSION}, got v${message.version}); falling back to app-server history.`,
+        error: detail,
       });
       return;
     }
@@ -158,6 +170,7 @@ export class DesktopBridge extends EventEmitter {
       const current = this.states.get(id)!;
       if (change.type === "snapshot") {
         this.deliveries.observe(desktopTurns(current.state));
+        this.alerts.observeView(id, current.view);
         this.emit("event", this.snapshot(id));
       } else if (!this.flushes.has(id)) {
         // Apply every native patch in order, project once per 40 ms window.
@@ -295,7 +308,14 @@ export class DesktopBridge extends EventEmitter {
     } finally { this.approving.delete(key); }
   }
 
+  async executeAlertAction(actionId: string, check?: () => void) {
+    return this.alerts.executeAction(actionId, {
+      approve: (tid, reqId, method, decision) => this.approval(tid, reqId, method, decision, check),
+      interrupt: (tid, turnId) => this.interrupt(tid, turnId, check),
+    });
+  }
+
   async close(): Promise<void> {
-    clearInterval(this.timer); this.clearFlushes(); this.ipc.close(); await this.catalogue.stop(); this.deliveries.close();
+    clearInterval(this.timer); this.clearFlushes(); this.alerts.close(); this.ipc.close(); await this.catalogue.stop(); this.deliveries.close();
   }
 }

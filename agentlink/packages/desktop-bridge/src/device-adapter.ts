@@ -16,7 +16,7 @@ export class DesktopDeviceAdapter implements DeviceAdapter {
     this.onBridgeEvent = (event) => {
       if (!event || typeof event !== "object") return;
       const type = event.type;
-      if (type === "connection") {
+      if (type === "connection" || type === "alert" || type === "alert-resolved") {
         for (const sub of this.subscriptions.values()) sub.emit(event);
         return;
       }
@@ -88,6 +88,11 @@ export class DesktopDeviceAdapter implements DeviceAdapter {
       case "desktop.approval": return { result: await b.approval(p.threadId, p.requestId, p.method, p.decision, context.check) };
       case "desktop.delivery": return { delivery: b.deliveries.get(p.id) };
       case "desktop.creation": return { creation: b.deliveries.creation(p.id) };
+      case "desktop.alerts": return b.alerts.list({ unresolvedOnly: p.unresolvedOnly === true, limit: p.limit });
+      case "desktop.alert.action":
+        if (p.dismiss && p.alertId) return b.alerts.dismiss(p.alertId);
+        if (p.actionId) return b.executeAlertAction(p.actionId, context.check);
+        throw new Error("Invalid alert action payload");
       case "agents.list": return { agents: await b.agents.listAgents() };
       case "agents.sessions": return { sessions: await b.agents.listSessions({ agent: p.agent, limit: p.limit }) };
       case "agents.read": return b.agents.readSession(p.agent, p.sessionId, p.limit);
