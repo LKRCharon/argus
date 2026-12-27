@@ -4,6 +4,9 @@ All notable changes to Argus (formerly Electronic Clam) are documented here.
 
 ## [Unreleased]
 
+### Zero-VPS Tailscale One-Shot Deployment
+- **`bun run tailscale:up` / `agentlink tailscale up`** — all-in-one zero-cloud-server mode that runs Desktop Web, an embedded AgentLink E2EE Relay (`/ws`), and multi-peer `DeviceRuntimeHub` in a single `127.0.0.1` loopback process, publishes it privately over `tailscale serve` (trusted `https://<machine>.<tailnet>.ts.net` + `wss://.../ws`, never clobbering existing ports), auto-grants capabilities on confirm-verified pairing, auto-fills relay/code in Desktop Web `?transport=paired`, and enables direct Tailscale HTTPS Mac ↔ Windows collaboration MCP via `ARGUS_COLLAB_DEVICES` (with fail-closed `Tailscale-User-Login` owner verification in `--direct-web` mode). See `agentlink/packages/desktop-bridge/docs/tailscale.md`.
+
 ### Unified Device & E2EE Protocol
 - **Pairing confirm gate fix** — both TypeScript (`@agentlink/wire`) and Android (`PairingResponder.kt` / `RelayClient.kt`) now require explicit confirm verification before disclosing pairing identity, serialize async handlers, and fail closed on protocol errors.
 - **Multi-peer `DeviceRuntimeHub` & live patch streaming** — a single daemon process now concurrently serves multiple paired peers over independent two-endpoint E2EE relay channels while sharing one `DesktopBridge`, `Deliveries`, `DeviceJournal`, and `AppViewDeviceAdapter`. Replaced 1-second paired snapshot polling with `desktop.subscribe` / `desktop.unsubscribe` + pushed `device-event` incremental patches (with 8 MiB bounded chunking and legacy host fallback).

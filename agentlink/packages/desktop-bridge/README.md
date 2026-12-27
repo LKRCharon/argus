@@ -6,6 +6,8 @@
 
 ## 日常使用
 
+**没有云服务器？推荐 [Tailscale 一键零云服务器模式](docs/tailscale.md)**：在 Mac 或 Windows 上运行 `bun run tailscale:up`，即可免 VPS、免 Nginx、免 SSH 隧道直接通过私有 `https://<machine>.<tailnet>.ts.net` 使用浏览器与 Android 端（默认 E2EE 配对），两台设备开启 `--direct-web` 即可直连跨机协作 MCP。
+
 公网部署打开配置的 HTTPS 域名，使用允许的 OJ 账号和原密码登录，再选择 Mac 或 Windows。网页、API 和 WebSocket 均需登录。部署、Windows 受控端及回退方式见 [gateway.md](docs/gateway.md)。下面的本机 SSH 入口仍可使用。
 
 控制界面适配桌面和安卓浏览器。移动端使用会话菜单切换设备、项目和会话，输入框保留换行，发送和停止通过按钮操作。此版本不包含独立 Android APK；系统通知与后台保活也不在浏览器控制范围内。

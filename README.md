@@ -29,6 +29,12 @@ and phone connection are optional and must be configured by their owner.
 
 ## Quick start
 
+**No cloud server? Start in one command with Tailscale:** see
+[Tailscale Zero-VPS Guide](agentlink/packages/desktop-bridge/docs/tailscale.md)
+(`cd agentlink && bun run tailscale:up`) for an all-in-one loopback server
+(Desktop Web + embedded E2EE Relay + multi-peer `DeviceRuntimeHub` + automatic
+private `tailscale serve` HTTPS/WSS + zero-VPS Mac ↔ Windows MCP collaboration).
+
 For browser and cross-device control of Mac and Windows coding agents, see
 [Argus Desktop Web](agentlink/packages/desktop-bridge/README.md),
 [Unified Paired Device](agentlink/packages/desktop-bridge/docs/unified-device.md),

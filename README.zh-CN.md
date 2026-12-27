@@ -33,6 +33,10 @@
 
 ## 功能
 
+**没有云服务器？用 Tailscale 一条命令一把跑通**：见
+[Tailscale 零云服务器指南](agentlink/packages/desktop-bridge/docs/tailscale.md)（`cd agentlink && bun run tailscale:up`），
+单进程内嵌 E2EE 中继与 Desktop Web，自动配置 `tailscale serve` 私有 HTTPS/WSS、一键配对授权，并支持零 VPS 的 Mac ↔ Windows 协作 MCP。
+
 需要跨设备（Web、Android、Mac/Windows）远程控制与协作开发，可使用集成的
 [Argus Desktop Web](agentlink/packages/desktop-bridge/README.md)、
 [统一配对通道](agentlink/packages/desktop-bridge/docs/unified-device.md)与
