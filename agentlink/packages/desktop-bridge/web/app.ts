@@ -17,6 +17,8 @@ const form = element<HTMLFormElement>("composer");
 let token = "", selected = "", socket: WebSocket | null = null, busy = false, canSend = false, running = false;
 let pairedDevice: BrowserDevice | undefined;
 const pairedMode = new URL(location.href).searchParams.get("transport") === "paired";
+const canControl = () => !pairedMode || !!pairedDevice?.capabilities.includes("desktop.control");
+const canApprove = () => !pairedMode || !!pairedDevice?.capabilities.includes("desktop.approve");
 let threadCursor: string | null = null, historyCursor: string | null = null, generation = 0;
 let threads: Row[] = [], turns = new Map<string, Row>(), activeTurn = "", reconnectTimer: number | undefined;
 let liveView: Row | null = null, liveRevision = -1;
@@ -54,7 +56,7 @@ function connection(ready: boolean, text?: string) {
   desktopReady = ready;
   element("connection").textContent = text ?? (ready ? "已连接 " + deviceName : "正在重新连接");
   element("dot").classList.toggle("ready", ready);
-  if (selected || draftProject) { canSend = ready; controls(); }
+  if (selected || draftProject) { canSend = ready && canControl(); controls(); }
 }
 function controls() {
   input.disabled = !canSend;
@@ -63,7 +65,7 @@ function controls() {
   send.disabled = busy || !canSend || !input.value.trim();
   send.title = running ? "追加指令" : "发送";
   send.setAttribute("aria-label", send.title);
-  element("stop").hidden = !running || !activeTurn;
+  element("stop").hidden = !canControl() || !running || !activeTurn;
 }
 function pathLabel(path: string) { return path?.split(/[\\/]/).filter(Boolean).slice(-2).join(" / ") ?? ""; }
 function threadGroup(updatedAt: unknown): string {
@@ -119,6 +121,7 @@ async function loadProjects() {
 }
 let subscribedPairedThread = "";
 function newChat(projectId = projectSelect.value) {
+  if (!canControl()) return;
   const project = projects.find(project => project.id === projectId);
   if (!project) { notice("请先选择一个项目，再新建对话。"); projectSelect.focus(); return; }
   saveDraft(); generation++;
@@ -216,7 +219,7 @@ function renderRequests(requests: Row[]) {
     const details = document.createElement("details"), summary = document.createElement("summary"), data = document.createElement("pre");
     summary.textContent = "完整请求详情"; data.textContent = JSON.stringify(request.details ?? {}, null, 2); details.append(summary, data); section.append(details);
     const key = JSON.stringify([threadId, request.method, request.id]);
-    if (request.actions?.length) {
+    if (canApprove() && request.actions?.length) {
       for (const action of request.actions) {
         const button = document.createElement("button"); button.textContent = action.label; button.disabled = pendingApprovals.has(key);
         button.onclick = () => {
@@ -374,10 +377,12 @@ async function select(id: string) {
   renderThreads(); controls(); notice("正在加载并连接 " + deviceName + " 上的会话…");
   element("empty-title").textContent = "继续 " + deviceName + " 上的工作"; element("empty-text").textContent = "正在读取会话…";
   try {
-    await api("/api/select", { threadId: id });
+    // Viewers may follow a conversation without bringing it to the front on the host.
+    if (canControl()) await api("/api/select", { threadId: id });
     if (generation !== currentGeneration) return;
-    canSend = true; notice(); connectStream(id, currentGeneration); controls();
+    canSend = canControl(); notice(); connectStream(id, currentGeneration); controls();
     await loadHistory(false).catch(error => { if (generation === currentGeneration) notice("历史暂未就绪：" + error.message); });
+    if (!canControl() || generation !== currentGeneration) return;
     const settings = (await api(`/api/settings?threadId=${id}`)).settings;
     if (generation === currentGeneration && settings) element("model").textContent = [settings.model, settings.reasoningEffort].filter(Boolean).join(" · ");
   } catch (error) { if (generation === currentGeneration) notice((error as Error).message); }
@@ -441,6 +446,7 @@ compactLayout.addEventListener("change", () => setSidebar(false));
 setSidebar(false);
 setInterval(() => { if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ type: "ping" })); }, 20000);
 const fleetPanel = new FleetPanel({
+  canApprove,
   api: (path, body) => api(path, body),
   getGateway: () => gateway,
   getDeviceName: () => deviceName,
@@ -476,6 +482,14 @@ async function start() {
     element("window-link").hidden = pairedDevice ? !pairedDevice.capabilities.includes("view.read") : Boolean(gateway) || session.platform !== "darwin";
     if (pairedDevice) {
       deviceName = pairedDevice.name;
+      if (!canControl()) {
+        element("new-chat").hidden = true;
+        form.hidden = true;
+        const label = canApprove() ? "可查看会话并处理审批" : "只读模式";
+        element("read-only").textContent = label;
+        element("read-only").hidden = !pairedDevice.capabilities.includes("desktop.read");
+        element("empty-text").textContent = "选择会话以查看历史和实时更新。";
+      }
       const canView = pairedDevice.capabilities.includes("view.read"), canControlView = pairedDevice.capabilities.includes("view.control");
       element("window-link").textContent = canControlView ? "观看与控制窗口" : "只读观看当前窗口";
       element("permissions").textContent = pairedDevice.capabilities.includes("desktop.control") ? "会话控制：沿用原 App 权限" : canView ? (canControlView ? "窗口观看与控制" : "窗口只读观看") : "未授予窗口观看权限";
@@ -493,7 +507,7 @@ async function start() {
     await loadProjects(); await loadThreads(); void fleetPanel.syncBadge();
     const status = await api("/api/status"); desktopReady = status.desktopConnected;
     const previous = localStorage.getItem(storageKey + "selected");
-    if (previous?.startsWith("draft:")) newChat(previous.slice(6));
+    if (canControl() && previous?.startsWith("draft:")) newChat(previous.slice(6));
     else if (previous && threads.some(thread => thread.id === previous)) await select(previous);
     else connection(desktopReady, desktopReady ? deviceName + " 已连接 · 选择会话" : "等待 " + deviceName + " App");
   } catch (error) { connection(false); notice((error as Error).message); setTimeout(start, 5000); }
