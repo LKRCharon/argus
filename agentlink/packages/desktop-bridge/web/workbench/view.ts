@@ -1,14 +1,17 @@
 import {
   Activity, ArrowDownToLine, ArrowRight, ArrowUpRight, Blocks, BookOpenText, Check, ChevronRight, CircleAlert,
   Command, Cpu, FileCode2, FileText, FolderSync, HardDrive, History, KeyRound, Layers, LockKeyhole, Monitor,
-  Network, Pencil, Plus, RefreshCw, RotateCcw, Search, Server, ShieldCheck, Terminal, Trash2, Gauge, Zap,
+  Network, Pencil, Plus, RefreshCw, RotateCcw, Search, Server, ShieldCheck, Terminal, Trash2, Gauge, Zap, Router, SlidersHorizontal,
 } from "lucide";
 import type { Machine } from "../../src/workbench/fleet";
 import type { Tool } from "../../src/workbench/schema";
 import type { Workbench } from "../../src/workbench/workbench";
 import type { Routing } from "../../src/workbench/routing";
+import type { LocalApi } from "../../src/workbench/local-api";
 
-export type State = ReturnType<Workbench["state"]> & ReturnType<Routing["status"]> & { demo: boolean; fleet: boolean; fleetError: boolean };
+export type State = ReturnType<Workbench["state"]> & ReturnType<Routing["status"]> & {
+  demo: boolean; fleet: boolean; fleetError: boolean; gateway: ReturnType<LocalApi["status"]>;
+};
 export const names = { codex: "Codex", claude: "Claude Code", agy: "Antigravity", dsh: "DeepSeek Harness" };
 export const clients = Object.keys(names) as Tool[];
 export const protocols = { responses: "Responses", anthropic: "Messages", chat: "Chat Completions", genai: "Gemini" };
@@ -16,6 +19,7 @@ export const accepts = { codex: ["responses"], claude: ["anthropic"], agy: ["gen
 export const pages = {
   providers: ["供应商", Layers], mcp: ["MCP 服务", Blocks], skill: ["Skills", FileCode2],
   routing: ["测速与切换", Gauge],
+  gateway: ["API 网关", Router],
   prompt: ["提示词", BookOpenText], fleet: ["执行设备", Network], history: ["备份与回滚", History],
 } as const;
 export type Page = keyof typeof pages;
@@ -39,11 +43,12 @@ export const date = (when: number | string) => new Date(when).toLocaleString("zh
 });
 
 function navigation(page: Page, s: State) {
-  const groups: [string, Page[]][] = [["工作台", ["providers", "routing", "fleet"]], ["共享资源", ["mcp", "skill", "prompt"]], ["本机", ["history"]]];
+  const groups: [string, Page[]][] = [["工作台", ["providers", "gateway", "routing", "fleet"]], ["共享资源", ["mcp", "skill", "prompt"]], ["本机", ["history"]]];
   return `<aside><div class="brand"><img width="34" height="34" src="/icon.png" alt="">Argus<small>LOCAL</small></div>
     <nav>${groups.map(([name, items]) => `<span class="eyebrow">${name}</span>${items.map(k => {
       const [title, icon] = pages[k];
       const count = k === "history" ? s.history.length : k === "providers" ? s.providers.length :
+        k === "gateway" ? Object.keys(s.links).length :
         k === "routing" ? s.policies.filter(v => v.status === "watching").length :
         k === "fleet" ? null : s.resources.filter(v => v.kind === k).length;
       return `<button data-act="nav" data-id="${k}" aria-current="${k === page ? "page" : "false"}">${i(icon)}${title}${count ? `<small>${count}</small>` : ""}</button>`;
@@ -67,7 +72,8 @@ function picker(s: State, t: Tool) {
 
 function providers(s: State, t: Tool, all: boolean) {
   const profile = (key: Tool) => s.providers.find(p => p.id === s.active[key]);
-  const p = profile(t), enabled = s.providers.filter(v => accepts[t].includes(v.protocol));
+  const link = s.links[t];
+  const p = profile(t), enabled = s.providers.filter(v => link ? link.protocol === v.protocol : accepts[t].includes(v.protocol));
   const warning = s.active[t] === "error";
   const rows = (all ? s.providers : enabled).map(v => {
     const selected = p?.id === v.id;
@@ -77,7 +83,7 @@ function providers(s: State, t: Tool, all: boolean) {
       <div class="label"><strong>${h(v.name)}</strong><small>${h(v.host)}</small></div>
       <div class="model"><code>${h(v.model)}</code><small>${protocols[v.protocol]}</small></div>
       <div class="end">${selected ? `<span class="chip">${i(Check)}已配置</span>` : enabled.includes(v) ?
-        button("switch", "切换", ArrowRight, "swap", v.id) : '<small>不兼容</small>'}
+        button("switch", link ? "热切换" : "切换", ArrowRight, "swap", v.id) : '<small>不兼容</small>'}
         ${used.length ? `<span class="icon muted" title="${used.map(k => names[k]).join(" · ")}">${i(LockKeyhole)}</span>` : button("forget", "移除", Trash2, "icon quiet danger", v.id)}</div></div>`;
   }).join("");
   return `${picker(s, t)}
@@ -86,14 +92,61 @@ function providers(s: State, t: Tool, all: boolean) {
       <h2>${h(p?.name ?? (warning ? "需要检查配置" : "关联第一份 API 配置"))}</h2>
       ${p ? `<p><code>${h(p.model)}</code><em>·</em>${h(p.host)}</p>` :
         `<p>${warning ? "原生配置暂时无法解析，请先核对文件。" : "从已有设置导入，或手动添加供应商。"}</p>`}
-      </div>${button("scan", "读取 " + names[t] + " 配置", ArrowDownToLine, "glass")}</section>
+      </div>${link ? button("nav", "网关已接入", Router, "glass", "gateway") :
+        button("scan", "读取 " + names[t] + " 配置", ArrowDownToLine, "glass")}</section>
     <div class="sectionTitle"><h2>供应商配置</h2>
       <div class="filter"><button data-act="filter" data-id="match" aria-pressed="${!all}">兼容 ${enabled.length}</button>
       <button data-act="filter" data-id="all" aria-pressed="${all}">全部 ${s.providers.length}</button></div>
       <label class="search">${i(Search)}<input type="search" id="query" aria-label="搜索配置" placeholder="搜索名称或模型"></label></div>
     <div class="sheet">${rows || blank(KeyRound, "还没有兼容的配置", "此工具可用 " + accepts[t].map(k => protocols[k as keyof typeof protocols]).join(" / "),
       button("add", "添加供应商", Plus))}<p id="noMatch" hidden>没有匹配的配置</p></div>
-    <p class="hint">${i(ShieldCheck)}按本机文件识别。切换前自动备份，已运行的会话可能需要重启。${t === "dsh" ? "请在 DSH 内选中模型。" : ""}</p>`;
+    <p class="hint">${i(ShieldCheck)}${link ? "下一次请求使用新上游，已开始的回复继续完成。" :
+      "直连切换后可能需要重启。接入 API 网关后可热切换。" + (t === "dsh" ? "请在 DSH 内选中模型。" : "")}</p>`;
+}
+
+function gateway(s: State, t: Tool) {
+  const { live, month, totals, port } = s.gateway;
+  const link = s.links[t], current = s.providers.find(v => v.id === link?.id);
+  const stats = live[t], drift = link && s.active[t] !== link.id;
+  const choices = s.providers.filter(v => link ? v.protocol === link.protocol : accepts[t].includes(v.protocol));
+  const integer = (n: number) => n.toLocaleString("zh-CN");
+  const rows = choices.map(v => {
+    const used = totals.find(u => u.profile === v.id), cap = s.rates[v.id]?.requests;
+    const requests = used?.requests ?? 0, selected = link?.id === v.id;
+    const money = used?.priced ? "$" + used.usd.toFixed(5) : "—";
+    const coverage = used?.priced ? "已估算 " + used.priced + "/" + requests : used?.measured ? "未设费率" : "暂无用量";
+    const tokens = used?.measured ? integer(used.input) + " 入 · " + integer(used.output) + " 出" : "用量未知";
+    return `<div class="row meterRow ${selected ? "selected" : ""}">
+      <div class="label"><strong>${h(v.name)}</strong><small>${h(v.model)} · ${protocols[v.protocol]}</small></div>
+      <div><strong>${integer(requests)}${cap ? " / " + integer(cap) : ""} 次</strong>
+        <small title="${h(tokens)}">${h(tokens)}${used?.errors ? " · " + used.errors + " 异常" : ""}</small>
+        ${cap ? `<progress aria-label="本月请求数" value="${Math.min(requests, cap)}" max="${cap}"></progress>` : ""}</div>
+      <div><strong>${money}</strong><small>${coverage}</small></div>
+      <div class="end">${button("pricing", "费率与上限", SlidersHorizontal, "icon quiet", v.id)}
+      ${selected ? `<span class="chip">${i(Check)}当前</span>` : drift ? "" :
+        button(link ? "switch" : "gateway-bind", link ? "热切换" : "接入", ArrowRight, "swap", v.id)}</div>
+    </div>`;
+  }).join("");
+  const last = stats.last ? "HTTP " + stats.status + " · " + integer(stats.ms!) + " ms" : "等待请求";
+  const detail = drift ? "工具文件已改变，请先核对本机地址和令牌。网关仍按已保存的路由接收请求。" :
+    link ? "首次接入请重新加载工具。" + (t === "dsh" ? "在 DSH 选择 argus 模型。" : "") +
+      "之后同协议切换从下次请求生效。在途回复不受影响。" :
+      "在下方选择配置接入，重新加载一次工具。使用期间请保持 Argus 运行。";
+  return picker(s, t) + `<div class="sheet route gateway">
+    <div class="routeHeading"><h2>${names[t]}</h2><span class="chip ${link && !drift ? "" : "idle"}">${drift ? "待检查" : link ? "热切换" : "未接入"}</span>
+    <div class="spacer"></div>${s.demo && link ? button("gateway-demo", "模拟请求", Zap) : ""}
+    ${link && !drift ? button("gateway-unbind", "恢复直连") : ""}</div>
+    <div class="pair"><div><small>本机入口</small><b>${h(link?.model ?? "等待接入")}</b>
+      <code>${h(link?.url ?? "127.0.0.1:" + port)}</code></div>${i(ArrowRight)}
+      <div><small>实际供应商 · ${h(current?.host ?? "未选择")}</small>
+      <b>${h(current?.name ?? "选择下方配置")}</b><code>${h(current?.model ?? "—")}</code></div></div>
+    <div class="pulse">${i(Activity)}<b>${stats.active}</b> 进行中 <span>本次服务 ${integer(stats.requests)} 次</span>
+      <span>${last}${stats.last ? " · " + date(stats.last) : ""}</span></div><p>${detail}</p></div>
+    <div class="sectionTitle"><h2>${link ? "同协议上游" : "可接入配置"}</h2><small>${month} UTC · 各工具合计</small>
+      <div class="spacer"></div>${button("add", "添加供应商", Plus)}</div>
+    <div class="sheet">${rows || blank(Router, "暂无兼容配置", "先在供应商页读取本机配置，或手动添加。",
+      button("nav", "前往供应商", ArrowRight, "", "providers"))}</div>
+    <p class="hint">${i(SlidersHorizontal)}按配置设置费率和月请求上限。仅估算已返回用量且已设费率的请求，实际费用以供应商账单为准。</p>`;
 }
 
 function routing(s: State, t: Tool) {
@@ -120,7 +173,7 @@ function routing(s: State, t: Tool) {
     ${watching ? button("stop-watch", "停止监测") : primary ? button("watch", "设置备用", ShieldCheck) : button("nav", "配置供应商", Plus, "", "providers")}</div>
     <div class="pair"><div><small>当前配置</small><b>${h(primary?.name || "未关联")}</b><code>${h(primary?.model ?? "—")}</code></div>
       ${i(ArrowRight)}<div><small>备用配置</small><b>${watching ? h(backup?.name) : "未指定"}</b><code>${watching ? h(backup?.model) : "—"}</code></div></div>
-    <p>${policy ? h(policy.detail) : "每分钟检查一次。主用连续失败 3 次且备用模型可用时，自动备份并切换一次。"}${watching ? `<span>连续失败 ${policy!.failures} 次</span>` : ""}</p>
+    <p>${policy ? h(policy.detail) : "每分钟检查一次。主用连续失败 3 次且备用模型可用时，自动备份并切换一次。"}${watching ? `<span>探测连续失败 ${policy!.failures} 次${s.links[t] ? " · 请求连续失败 " + policy!.requestFailures + " 次" : ""}</span>` : ""}</p>
     </div><div class="sectionTitle"><h2>模型列表响应时间</h2></div>
     <div class="sheet">${rows || blank(Gauge, "尚无可测速的供应商", "请先导入兼容配置。", button("nav", "前往供应商", ArrowRight, "", "providers"))}</div>
     <p class="hint">${i(ShieldCheck)}读取模型目录，不发送聊天内容。这里的耗时不能代表首字延迟或生成速度。</p>`;
@@ -165,6 +218,7 @@ export function layout(page: Page, s: State, t: Tool, all: boolean) {
   const section = pages[page][0];
   const actions = page === "providers" ? `<div class="actions">${button("migrate", "从 CC Switch 导入", ArrowDownToLine)}${button("add", "添加供应商", Plus, "primary")}</div>` :
     page === "routing" ? button("measure-all", "批量测速", Activity, "primary") :
+    page === "gateway" ? button("nav", "设置自动切换", Gauge, "", "routing") :
     page === "history" ? "" : page === "fleet" ? s.fleet ? button("dispatch", "派发任务", ArrowUpRight, "primary") : "" :
     button("new", "新建" + section, Plus, "primary");
   return navigation(page, s) + `<main><div class="top">${i(HardDrive)}本机工作台${i(ChevronRight)}<b>${section}</b>
@@ -172,5 +226,5 @@ export function layout(page: Page, s: State, t: Tool, all: boolean) {
     ${button("refresh", "刷新", RefreshCw, "icon quiet")}</div>
     <div class="content"><div class="title"><h1>${section}</h1>${actions}</div>
     ${page === "providers" ? providers(s, t, all) : page === "history" ? history(s) :
-      page === "routing" ? routing(s, t) : page === "fleet" ? fleet(s) : resources(page, s)}</div></main>`;
+      page === "gateway" ? gateway(s, t) : page === "routing" ? routing(s, t) : page === "fleet" ? fleet(s) : resources(page, s)}</div></main>`;
 }
