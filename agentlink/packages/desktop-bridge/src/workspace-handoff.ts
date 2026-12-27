@@ -361,13 +361,16 @@ export function captureDirtyWorkspace(
   if (rootStat.isSymbolicLink() || !rootStat.isDirectory()) {
     throw new Error("workspace root must be a real directory");
   }
-  const canonicalRoot = realpathSync(repoRoot);
+  const canonicalRoot = realpathSync.native(repoRoot);
   const topRes = runGit(canonicalRoot, ["rev-parse", "--show-toplevel"]);
   if (!topRes.ok) {
     throw new Error("workspace root is not a git repository");
   }
-  const topCanonical = realpathSync(topRes.stdout.toString("utf8").trim());
-  if (topCanonical !== canonicalRoot) {
+  const topCanonical = realpathSync.native(topRes.stdout.toString("utf8").trim());
+  const sameRoot = process.platform === "win32"
+    ? topCanonical.toLowerCase() === canonicalRoot.toLowerCase()
+    : topCanonical === canonicalRoot;
+  if (!sameRoot) {
     throw new Error("workspace root must be the git repository top-level directory");
   }
   const headRes = runGit(canonicalRoot, ["rev-parse", "HEAD"]);

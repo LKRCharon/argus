@@ -558,8 +558,8 @@ export function createDefaultMultiAgentRegistry(bridge: DesktopBridge): MultiAge
   return new MultiAgentRegistry([
     new CodexDesktopAdapter(bridge),
     new ClaudeCodeAdapter(),
-    new TranscriptAgentAdapter("qoder", "Qoder", join(home, ".qoder", "projects"), 4, (p, n) => p.includes("/transcript/") && n.endsWith(".jsonl")),
-    new TranscriptAgentAdapter("cursor", "Cursor", join(home, ".cursor", "projects"), 5, (p, n) => p.includes("/agent-transcripts/") && n.endsWith(".jsonl")),
+    new TranscriptAgentAdapter("qoder", "Qoder", join(home, ".qoder", "projects"), 4, (p, n) => p.replace(/\\/g, "/").includes("/transcript/") && n.endsWith(".jsonl")),
+    new TranscriptAgentAdapter("cursor", "Cursor", join(home, ".cursor", "projects"), 5, (p, n) => p.replace(/\\/g, "/").includes("/agent-transcripts/") && n.endsWith(".jsonl")),
     new TranscriptAgentAdapter("antigravity", "Antigravity", join(home, ".gemini", "antigravity", "brain"), 5, (_p, n) => n === "transcript.jsonl", (p) => {
       const parts = p.split(/[\\/]/);
       const idx = parts.indexOf("brain");

@@ -85,7 +85,7 @@ test("MultiAgentRegistry reads Claude Code and Qoder transcripts and dispatches 
       return { exitCode: 0, stdout: JSON.stringify({ session_id: "sess-new-42", result: "Done from Claude" }), stderr: "" };
     },
   });
-  const qoder = new TranscriptAgentAdapter("qoder", "Qoder", join(dir, "qoder-projects"), 4, (p, n) => p.includes("/transcript/") && n.endsWith(".jsonl"));
+  const qoder = new TranscriptAgentAdapter("qoder", "Qoder", join(dir, "qoder-projects"), 4, (p, n) => p.replace(/\\/g, "/").includes("/transcript/") && n.endsWith(".jsonl"));
 
   const registry = new MultiAgentRegistry([claude, qoder]);
   const statuses = await registry.listAgents();
@@ -111,7 +111,7 @@ test("MultiAgentRegistry reads Claude Code and Qoder transcripts and dispatches 
   expect(capturedCalls[1].args).toEqual(["-p", "Follow up", "--resume", "sess-claude-1", "--output-format", "json"]);
 
   // Rejects escaping allowedRoots
-  await expect(registry.startSession("claude", "/tmp", "escape")).rejects.toThrow("允许范围");
+  await expect(registry.startSession("claude", tmpdir(), "escape")).rejects.toThrow("允许范围");
   // Read-only agent refuses start
   await expect(registry.startSession("qoder", dir, "hi")).rejects.toThrow("暂不支持");
 });
