@@ -11,18 +11,19 @@ enum WorkbenchCommand: CLISubcommand {
         if gui && bun == nil { return nil }
         let child = Process()
         child.executableURL = URL(fileURLWithPath: bun ?? "/usr/bin/env")
-        child.currentDirectoryURL = root
-        child.arguments = (bun == nil ? ["bun"] : []) + ["--no-env-file", "--no-install", "serve.js"] + arguments
+        if arguments.first != "run" { child.currentDirectoryURL = root }
+        child.arguments = (bun == nil ? ["bun"] : []) +
+            ["--no-env-file", "--no-install", root.appendingPathComponent("serve.js").path] + arguments
         return child
     }
 
     static func run(args: [String]) -> Int32 {
         if args == ["-h"] || args == ["--help"] {
-            print("argus workbench [--demo | --check]")
+            print("argus workbench [--demo | --check | run <tool> [--session name] [-- client args]]")
             return 0
         }
-        guard args.isEmpty || args == ["--demo"] || args == ["--check"] else {
-            CLIStderr.print("usage: argus workbench [--demo | --check]")
+        guard args.isEmpty || args == ["--demo"] || args == ["--check"] || args.first == "run" else {
+            CLIStderr.print("usage: argus workbench [--demo | --check | run <tool> [--session name] [-- client args]]")
             return 1
         }
         guard let child = process(arguments: args, gui: false) else {

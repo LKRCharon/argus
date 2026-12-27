@@ -508,3 +508,16 @@
 "monitor.codex.resets" = "%@ 後にリセット";
 "monitor.codex.asOf" = "%@ 前の値";
 "monitor.codex.credits" = "クレジット %@";
+
+/* API Workbench */
+"menu.apiRoutes" = "API ルーティング";
+"gateway.starting" = "起動中…";
+"gateway.offline" = "オフライン · ワークベンチを開いて再試行";
+"gateway.online" = "ゲートウェイ稼働中";
+"gateway.empty" = "ワークベンチでクライアントを接続";
+"gateway.keep" = "ワークベンチをバックグラウンドで実行";
+"gateway.confirm" = "次のリクエストからこのプロバイダーに会話履歴やツールの結果が送信される場合があります。処理中のリクエストの経路は変わりません。";
+"gateway.switch" = "プロバイダーを切り替え";
+"gateway.switchFailed" = "経路が利用できません。ワークベンチを開き直して設定を確認してください。";
+"general.tip.signedUpdates" = "署名済みの更新を確認します。自動インストールを有効にすると、Argus 終了時にダウンロード済みの更新を適用します。";
+"general.autoInstall" = "終了時に署名済みの更新をインストール";

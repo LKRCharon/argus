@@ -510,3 +510,16 @@
 "monitor.codex.resets" = "resets in %@";
 "monitor.codex.asOf" = "as of %@ ago";
 "monitor.codex.credits" = "credits %@";
+
+/* API Workbench */
+"menu.apiRoutes" = "API routing";
+"gateway.starting" = "Starting…";
+"gateway.offline" = "Offline · Open Workbench to retry";
+"gateway.online" = "Gateway running";
+"gateway.empty" = "Attach a client in Workbench";
+"gateway.keep" = "Keep Workbench running in the background";
+"gateway.confirm" = "Future requests may send conversation history and tool results to this provider. In-flight requests stay on their original route.";
+"gateway.switch" = "Switch provider";
+"gateway.switchFailed" = "Route unavailable. Reopen Workbench and check the current settings.";
+"general.tip.signedUpdates" = "Check for signed updates. Enable automatic installation to apply downloaded updates when you quit Argus.";
+"general.autoInstall" = "Install signed updates on quit";

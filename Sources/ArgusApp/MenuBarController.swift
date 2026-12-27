@@ -211,6 +211,11 @@ final class MenuBarController: NSObject, NSMenuDelegate {
                                    action: #selector(openWorkbenchTapped), keyEquivalent: "j")
         workbench.target = self
         menu.addItem(workbench)
+        // AppKit invokes the status menu on the main thread. Rebuild from the
+        // most recent pipe snapshot, without any I/O during menu tracking.
+        MainActor.assumeIsolated {
+            menu.addItem(WorkbenchWindow.shared.gatewayItem())
+        }
 
         menu.addItem(.separator())
 

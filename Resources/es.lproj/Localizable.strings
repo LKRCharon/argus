@@ -508,3 +508,16 @@
 "monitor.codex.resets" = "se reinicia en %@";
 "monitor.codex.asOf" = "hace %@";
 "monitor.codex.credits" = "créditos %@";
+
+/* API Workbench */
+"menu.apiRoutes" = "Rutas de API";
+"gateway.starting" = "Iniciando…";
+"gateway.offline" = "Sin conexión · Abre el panel para reintentar";
+"gateway.online" = "Pasarela en ejecución";
+"gateway.empty" = "Conecta un cliente en el panel";
+"gateway.keep" = "Mantener el panel activo en segundo plano";
+"gateway.confirm" = "Las siguientes solicitudes pueden enviar el historial y los resultados de herramientas a este proveedor. Las solicitudes en curso mantienen su ruta.";
+"gateway.switch" = "Cambiar de proveedor";
+"gateway.switchFailed" = "Ruta no disponible. Vuelve a abrir el panel y revisa la configuración.";
+"general.tip.signedUpdates" = "Busca actualizaciones firmadas. Activa la instalación automática para aplicarlas al salir de Argus.";
+"general.autoInstall" = "Instalar actualizaciones firmadas al salir";
