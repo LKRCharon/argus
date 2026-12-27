@@ -485,6 +485,9 @@
 
 /* Monitor window (SwiftUI dashboard) */
 "menu.monitor" = "모니터…";
+"menu.workbench" = "API 작업 공간…";
+"workbench.failed" = "작업 공간을 열 수 없습니다";
+"workbench.help" = "Bun과 로컬 설정을 확인하세요. 소스에서 빌드하는 경우 agentlink에서 bun install --frozen-lockfile을 실행한 후 Argus를 다시 빌드하세요.";
 "monitor.title" = "모니터";
 "monitor.temperature" = "온도";
 "monitor.collecting" = "수집 중…";

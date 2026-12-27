@@ -16,17 +16,23 @@ const headers = {
   "Content-Security-Policy": "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
 };
 
-export async function serve(desk: Workbench, fleet: Fleet | null, demo: boolean, fleetError = false) {
-  const web = join(import.meta.dir, "../../web/workbench");
+declare const ARGUS_PACKAGED: boolean;
+async function buildClient(web: string) {
   const build = await Bun.build({ entrypoints: [join(web, "app.ts")], target: "browser", minify: true });
   if (!build.success) throw new Error("Workstation web build failed");
+  return build.outputs[0].text();
+}
+
+export async function serve(desk: Workbench, fleet: Fleet | null, demo: boolean, fleetError = false) {
+  const packaged = typeof ARGUS_PACKAGED !== "undefined" && ARGUS_PACKAGED;
+  const web = packaged ? import.meta.dir : join(import.meta.dir, "../../web/workbench");
   const assets = new Map([
     ["/", { type: "text/html", data: await Bun.file(join(web, "index.html")).text() }],
-    ["/app.js", { type: "text/javascript", data: await build.outputs[0].text() }],
+    ["/app.js", { type: "text/javascript", data: packaged ? await Bun.file(join(web, "app.js")).text() : await buildClient(web) }],
     ["/style.css", { type: "text/css", data: await Bun.file(join(web, "style.css")).text() }],
   ]);
   const token = randomBytes(32).toString("hex");
-  const icon = Bun.file(join(web, "../../../../../docs/assets/argus-icon-transparent.png"));
+  const icon = Bun.file(join(web, packaged ? "icon.png" : "../../../../../docs/assets/argus-icon-transparent.png"));
   const pending = new Map<string, { expires: number; plan: Plan }>();
   const routes = new Routing(desk, demo ? demoProbe : undefined);
   const monitor = setInterval(() => { void routes.tick(); }, 2000);
@@ -105,7 +111,9 @@ export async function serve(desk: Workbench, fleet: Fleet | null, demo: boolean,
 }
 
 if (import.meta.main) {
-  const demo = process.argv.includes("--demo");
+  const checkOnly = process.argv.includes("--check");
+  const demo = checkOnly || process.argv.includes("--demo");
+  const native = process.argv.includes("--native");
   const home = realpathSync(demo ? mkdtempSync(join(tmpdir(), "argus-demo-")) : homedir());
   if (demo) process.on("exit", () => rmSync(home, { recursive: true, force: true }));
   try {
@@ -117,9 +125,30 @@ if (import.meta.main) {
       catch { fleetError = true; }
     }
     const app = await serve(desk, fleet, demo, fleetError);
-    console.log("Argus Workbench" + (demo ? " · DEMO" : "") + "\n" + app.url + "\n仅限本机访问，请勿分享此链接。");
-    for (const signal of ["SIGINT", "SIGTERM"] as const)
-      process.once(signal, () => { app.stop(); process.exit(0); });
+    const finish = () => { app.stop(); process.exit(0); };
+    for (const signal of ["SIGINT", "SIGTERM"] as const) process.once(signal, finish);
+    if (checkOnly) {
+      const url = new URL(app.url);
+      for (const file of ["/", "/app.js", "/style.css", "/icon.png"]) {
+        const response = await fetch(new URL(file, url));
+        check(response.ok && (await response.arrayBuffer()).byteLength > 100, "打包资源校验失败。");
+      }
+      const state = await fetch(new URL("/api/state", url), { method: "POST",
+        headers: { Origin: url.origin, "Content-Type": "application/json", Authorization: "Bearer " + url.hash.slice(1) },
+        body: "{}" });
+      check(state.ok && (await state.json() as { demo: boolean }).demo, "工作台隔离验证失败。");
+      console.log("Argus Workbench OK");
+      finish();
+    } else if (native) {
+      // Readiness stays on the parent's private pipe. EOF also covers a
+      // crashed host, so a watcher cannot outlive its owning window.
+      process.stdin.once("end", finish);
+      process.stdin.once("error", finish);
+      process.stdin.resume();
+      process.stdout.write(app.url + "\n");
+    } else {
+      console.log("Argus Workbench" + (demo ? " · DEMO" : "") + "\n" + app.url + "\n仅限本机访问，请勿分享此链接。");
+    }
   } catch (e) {
     console.error(e instanceof Notice ? e.message : "启动失败，请检查本机工作台目录、密钥和依赖。");
     process.exit(1);

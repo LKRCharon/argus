@@ -290,6 +290,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillTerminate(_ note: Notification) {
+        WorkbenchWindow.shared.shutdown()
         heartbeatTimer?.cancel()
         heartbeatTimer = nil
         heartbeatArmed.value = false

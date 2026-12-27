@@ -486,6 +486,9 @@
 
 /* Monitor window (SwiftUI dashboard) */
 "menu.monitor" = "监控…";
+"menu.workbench" = "API 工作台…";
+"workbench.failed" = "无法打开工作台";
+"workbench.help" = "请检查 Bun 和本机配置。源码构建时，请先在 agentlink 目录运行 bun install --frozen-lockfile，再重新构建 Argus。";
 "monitor.title" = "监控";
 "monitor.temperature" = "温度";
 "monitor.collecting" = "正在采集…";

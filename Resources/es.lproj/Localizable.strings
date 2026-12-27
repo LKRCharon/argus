@@ -486,6 +486,9 @@
 
 /* Monitor window (SwiftUI dashboard) */
 "menu.monitor" = "Monitor…";
+"menu.workbench" = "Panel de API…";
+"workbench.failed" = "No se pudo abrir el panel";
+"workbench.help" = "Comprueba Bun y la configuración local. Si compilas desde el código fuente, ejecuta bun install --frozen-lockfile en agentlink y vuelve a compilar Argus.";
 "monitor.title" = "Monitor";
 "monitor.temperature" = "Temperatura";
 "monitor.collecting" = "Recopilando…";

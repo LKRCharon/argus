@@ -18,6 +18,7 @@ enum HelpCommand: CLISubcommand {
       argus chatgpt demo                   (local read-only review, alias: c2c)
       argus chatgpt setup -w <project> [--tunnel]
       argus chatgpt status|unpair|stop -w <project>
+      argus workbench [--demo | --check]   (local API settings and provider checks)
       argus debug [agents] [--json]
       argus monitor                        (open the monitor window)
       argus help
