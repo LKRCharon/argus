@@ -409,58 +409,23 @@ class RelayClient(
         if (joined["op"] == "error") throw Exception(joined["message"] as? String ?: "error")
         if (joined["role"] != "B") throw Exception("未找到等待中的配对发起方")
 
-        val pepper = pepperFromSecret(code.secret)
-        val eph = generateKeyPair()
-        val helloMsg = mapOf(
-            "v" to 1, "kind" to "hello", "role" to "B",
-            "ephPub" to b64Encode(eph.publicKey), "device" to mapOf("name" to device.first, "platform" to device.second)
-        )
-
-        // Wait for A's hello
-        val aHello = wait { it["op"] == "pair-data" }
-        val aData = aHello["data"] as Map<String, Any?>
-        val aEphPub = b64Decode(aData["ephPub"] as String)
-        val shared = dh(eph.secretKey, aEphPub)
-
-        val helloA = aData // A's hello
-        val helloB = helloMsg // B's hello
-        // TS side double-stringifies: pairing.ts feeds stableStringify(hello)
-        // into transcriptHash, which stringifies again (quoted+escaped).
-        // Mirror that exactly or the confirm tags can never match.
-        val transcript = transcriptHash(stableStringify(helloA), stableStringify(helloB))
-        val confirmKey = deriveConfirmKey(shared, pepper)
-        val channelKey = deriveChannelKey(shared)
-        val chan = SecureChannel(channelKey)
-        this.chan = chan
-
-        // Send hello + confirm + identity
-        val bConfirm = confirmTag(confirmKey, "B2A", transcript)
-        val identityPayload = mapOf(
-            "v" to 1, "kind" to "identity",
-            "identityPub" to b64Encode(identity.publicKey),
-            "device" to mapOf("name" to device.first, "platform" to device.second)
-        )
-        val identityBlob = chan.seal(identityPayload)
-
-        // Send all three messages
-        send(mapOf("op" to "pair-data", "data" to helloMsg))
-        send(mapOf("op" to "pair-data", "data" to mapOf("v" to 1, "kind" to "confirm", "tag" to b64Encode(bConfirm))))
-        send(mapOf("op" to "pair-data", "data" to mapOf("v" to 1, "kind" to "identity", "blob" to identityBlob)))
-
-        // Wait for A's confirm
-        val aConfirmMsg = wait { it["op"] == "pair-data" }
-        val aConfirmData = aConfirmMsg["data"] as Map<String, Any?>
-        if (aConfirmData["kind"] != "confirm") throw Exception("protocol error")
-        val expectedConfirm = confirmTag(confirmKey, "A2B", transcript)
-        if (!constantTimeEquals(expectedConfirm, b64Decode(aConfirmData["tag"] as String)))
-            throw Exception("密钥确认失败")
-
-        // Wait for A's identity
-        val aIdentityMsg = wait { it["op"] == "pair-data" }
-        val aIdentityData = aIdentityMsg["data"] as Map<String, Any?>
-        val aIdentityPayload = chan.open(aIdentityData["blob"] as String)
-        val peerIdentityPub = b64Decode(aIdentityPayload["identityPub"] as String)
-        val peerDevice = aIdentityPayload["device"] as Map<String, Any?>
+        val handshake = PairingResponder(code.secret, identity, device)
+        var paired: PairingResponder.Result? = null
+        try {
+            while (paired == null) {
+                val message = wait { it["op"] == "pair-data" || it["op"] == "pair-peer-left" || it["op"] == "error" }
+                require(message["op"] == "pair-data") { "pairing disconnected" }
+                @Suppress("UNCHECKED_CAST")
+                val step = handshake.handle(message["data"] as Map<String, Any?>)
+                for (reply in step.replies) send(mapOf("op" to "pair-data", "data" to reply))
+                paired = step.result
+            }
+        } catch (error: Exception) {
+            send(mapOf("op" to "pair-data", "data" to mapOf("v" to 1, "kind" to "abort")))
+            throw error
+        }
+        val peerIdentityPub = paired.peerPublicKey
+        val peerDevice = paired.peerDevice
 
         val ltk = deriveLongTermKey(dh(identity.secretKey, peerIdentityPub))
         longTermKey = ltk
