@@ -1,9 +1,16 @@
 import { Database } from "bun:sqlite";
 import { chmodSync } from "node:fs";
 import { createHash, randomUUID } from "node:crypto";
-import { capabilityFor, DeviceRequestSchema, deviceOperations, stableStringify, type DeviceCapability, type DeviceOperation, type DeviceReply } from "@agentlink/wire";
+import { capabilityFor, DeviceRequestSchema, deviceOperations, stableStringify, type DeviceCapability, type DeviceEvent, type DeviceOperation, type DeviceReply } from "@agentlink/wire";
 
-export interface DeviceContext { peer: string; session: string; requestId: string; deadlineAt: number; check: () => void }
+export interface DeviceContext {
+  peer: string;
+  session: string;
+  requestId: string;
+  deadlineAt: number;
+  check: () => void;
+  emit?: (capability: DeviceCapability, event: Record<string, unknown>) => void;
+}
 export interface DeviceAdapter {
   execute(operation: DeviceOperation, params: any, context: DeviceContext): Promise<unknown>;
   release(session: string): Promise<void>;
@@ -39,15 +46,23 @@ export class DeviceChannel {
   private expires = 0;
   private active = 0;
   private timer: ReturnType<typeof setInterval>;
+  private eventSink?: (event: DeviceEvent) => void;
   constructor(readonly target: string, readonly peer: string, private grants: () => readonly DeviceCapability[], private adapter: DeviceAdapter, private journal: DeviceJournal, private now = Date.now) {
     this.timer = setInterval(() => { if (this.session && this.now() >= this.expires) void this.disconnect(); }, 1000);
     this.timer.unref();
+  }
+  setEventSink(sink?: (event: DeviceEvent) => void) { this.eventSink = sink; }
+  emitEvent(session: string, capability: DeviceCapability, event: Record<string, unknown>) {
+    if (!this.eventSink || !session || session !== this.session) return;
+    if (this.now() >= this.expires) { void this.disconnect(); return; }
+    if (!this.grants().includes(capability)) { void this.adapter.release(session); return; }
+    this.eventSink({ kind: "device-event", eventId: randomUUID(), session, event });
   }
   async disconnect() {
     const old = this.session; this.session = ""; this.expires = 0;
     if (old) await this.adapter.release(old);
   }
-  async close() { clearInterval(this.timer); await this.disconnect(); }
+  async close() { clearInterval(this.timer); this.eventSink = undefined; await this.disconnect(); }
   async handle(raw: any): Promise<unknown> {
     if (raw?.kind === "device-hello") {
       if (raw.v !== 1 || raw.requester !== this.peer || raw.target !== this.target || typeof raw.nonce !== "string" || !/^[a-zA-Z0-9_-]{8,100}$/.test(raw.nonce)) throw new Error("Invalid device hello");
@@ -78,8 +93,16 @@ export class DeviceChannel {
         claimed = true;
       }
       this.active++;
+      const currentSession = this.session;
       try {
-        reply.result = request.operation === "device.ping" ? { ok: true } : await this.adapter.execute(request.operation, params, { peer: this.peer, session: this.session, requestId: request.requestId, deadlineAt: request.deadlineAt, check });
+        reply.result = request.operation === "device.ping" ? { ok: true } : await this.adapter.execute(request.operation, params, {
+          peer: this.peer,
+          session: currentSession,
+          requestId: request.requestId,
+          deadlineAt: request.deadlineAt,
+          check,
+          emit: (capability, event) => this.emitEvent(currentSession, capability, event),
+        });
         if (claimed) this.journal.finish(this.peer, request.requestId, reply.result);
       } finally { this.active--; }
     } catch (error) {

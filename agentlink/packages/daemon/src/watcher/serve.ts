@@ -34,7 +34,7 @@ import { listPeers, loadOrCreateIdentity } from "../store";
 import { createCloudSession, listSessions, startRemoteControl, startSession } from "../sessions";
 import { CodexAppServer } from "../codex-appserver";
 import { QoderAcp } from "../qoder-acp";
-import { createDeviceRuntime } from "../../../desktop-bridge/src/device-runtime";
+import { createDeviceRuntime, createMultiPeerDeviceRuntime, type PeerDeviceEndpoint } from "../../../desktop-bridge/src/device-runtime";
 import type { MeshService } from "../mesh/service";
 import { createMeshServiceForPeer, loadMeshConfig, meshConfigPath } from "../mesh/config";
 import { MeshApprovalInbox } from "../mesh/approval-inbox";
@@ -49,7 +49,12 @@ import {
 } from "../mesh/watch-capabilities";
 
 interface ServeWatchOptions {
-  device?: { handle(payload: unknown): Promise<unknown>; disconnect?(): Promise<void>; close(): Promise<void> };
+  device?: {
+    handle(payload: unknown): Promise<unknown>;
+    setEventSink?(sink?: (event: any) => void): void;
+    disconnect?(): Promise<void>;
+    close(): Promise<void>;
+  };
   hookPort?: number;
   mesh?: MeshService;
   meshStrict?: boolean;
@@ -506,6 +511,16 @@ export async function serveWatch(
   console.log(legacyAgentBridgeEnabled
     ? "[watch] 已启动：监听 Qoder + Codex transcript + hook server，Ctrl+C 退出"
     : "[mesh] 严格模式已启动：仅处理 Mesh 控制帧，不外发本机 Agent transcript");
+
+  opts.device?.setEventSink?.((event) => {
+    if (stopped || conn.closed) return;
+    try {
+      for (const frame of frameDeviceReply(event)) void enqueueSendAsync(frame, true);
+    } catch {
+      // Oversized or unbound server-pushed event is dropped rather than poisoning the loop;
+      // clients can resync explicitly via desktop.snapshot.
+    }
+  });
 
   // 接收循环：处理手机端回复
   const receiveLoop = (async () => {
@@ -1151,6 +1166,7 @@ export async function serveWatch(
 
   const stop = () => {
     stopped = true;
+    opts.device?.setEventSink?.(undefined);
     void opts.device?.close();
     watcher.stop();
     codexWatcher.stop();
@@ -1222,11 +1238,94 @@ export async function runWatch(opts: { hookPort?: number } = {}): Promise<void> 
   const peers = Object.values(listPeers());
   if (peers.length === 0) throw new Error("尚未配对任何设备，请先运行 pair");
 
+  const relayUrl = process.env.AGENTLINK_RELAY ?? "ws://127.0.0.1:8787/ws";
   const selectedPeer = process.env.AGENTLINK_PEER;
+
+  // Multi-peer concurrent runtime: when ARGUS_DEVICE_CAPABILITIES is enabled
+  // and AGENTLINK_PEER is not pinned to a single peer, serve all granted paired
+  // peers concurrently over independent 2-endpoint encrypted relay channels
+  // sharing a single DesktopBridge, DeviceJournal, and AppView coordinator.
+  if (!selectedPeer && process.env.ARGUS_DEVICE_CAPABILITIES) {
+    const hub = createMultiPeerDeviceRuntime()!;
+    const grantedIds = hub.configuredPeerIds();
+    if (grantedIds.length === 0) {
+      await hub.close();
+      throw new Error("No paired peer has capabilities granted in ARGUS_DEVICE_CAPABILITIES");
+    }
+    const peerById = new Map(peers.map((p) => [p.fingerprint, p]));
+    let shuttingDown = false;
+    const activeStops = new Map<string, () => void>();
+    const activeConns = new Map<string, WsConn>();
+
+    const serveOnePeer = async (peerId: string): Promise<void> => {
+      const peer = peerById.get(peerId);
+      if (!peer) return;
+      let backoffMs = 1_000;
+      while (!shuttingDown) {
+        let conn: WsConn | undefined;
+        let watcherStop: (() => void) | undefined;
+        const endpoint: PeerDeviceEndpoint = hub.forPeer(peerId);
+        try {
+          conn = await WsConn.connect(relayUrl);
+          activeConns.set(peerId, conn);
+          const chan = await joinChan(conn, b64decode(peer.longTermKey));
+          backoffMs = 1_000;
+          console.log(`[device-hub] 已连接对端 ${peer.deviceName} [${peerId}]`);
+          const closed = new Promise<void>((resolve) => {
+            conn!.onClose = () => resolve();
+          });
+          const served = await serveWatch(conn, chan, {
+            ...opts,
+            disableHookServer: true,
+            device: {
+              handle: (raw) => endpoint.handle(raw),
+              setEventSink: (sink) => endpoint.setEventSink(sink),
+              disconnect: () => endpoint.disconnect(),
+              // Closing an individual watch connection only disconnects that peer's
+              // session; the shared hub stays alive for all other peers.
+              close: () => endpoint.disconnect(),
+            },
+          });
+          watcherStop = served.stop;
+          activeStops.set(peerId, served.stop);
+          await closed;
+        } catch (error) {
+          if (!shuttingDown) {
+            console.log(`[device-hub] 对端 ${peer.deviceName} [${peerId}] 连接中断: ${error instanceof Error ? error.message : error}`);
+          }
+        } finally {
+          watcherStop?.();
+          activeStops.delete(peerId);
+          conn?.close();
+          activeConns.delete(peerId);
+          await endpoint.disconnect().catch(() => {});
+        }
+        if (!shuttingDown) {
+          await new Promise((resolve) => setTimeout(resolve, backoffMs));
+          backoffMs = Math.min(backoffMs * 2, 30_000);
+        }
+      }
+    };
+
+    const shutdown = () => {
+      if (shuttingDown) return;
+      shuttingDown = true;
+      for (const stop of activeStops.values()) stop();
+      for (const conn of activeConns.values()) conn.close();
+      void hub.close().finally(() => process.exit(0));
+    };
+    process.on("SIGINT", shutdown);
+    process.on("SIGTERM", shutdown);
+    process.stdout.write(JSON.stringify({ type: "status", connection: "connecting", peers: grantedIds.length }) + "\n");
+    console.log(`[device-hub] 多设备并发模式启动：${grantedIds.length} 个已授权对端`);
+    await Promise.all(grantedIds.map((id) => serveOnePeer(id)));
+    return;
+  }
+
   const peer = selectedPeer ? peers.find(peer => peer.fingerprint === selectedPeer) : peers.sort((a, b) => b.pairedAt - a.pairedAt)[0];
   if (!peer) throw new Error("Requested paired device not found");
   const device = createDeviceRuntime(peer.fingerprint);
-  const conn = await WsConn.connect(process.env.AGENTLINK_RELAY ?? "ws://127.0.0.1:8787/ws");
+  const conn = await WsConn.connect(relayUrl);
   // Relay drop used to be invisible: no reconnect, stale channel-ready in the
   // menu bar, and every push turning into an unhandled rejection. Exit loudly
   // instead — the GUI treats daemon exit as disconnected and can restart it.

@@ -14,6 +14,7 @@ export class BrowserDevice {
   get disconnected(): AbortSignal { return this.disconnectSignal.signal; }
   capabilities: DeviceCapability[] = [];
   onDisconnect?: () => void;
+  onEvent?: (event: any) => void;
   constructor(relay: string) {
     const url = new URL(relay);
     if (url.protocol !== "wss:" && !(url.protocol === "ws:" && ["127.0.0.1", "localhost"].includes(url.hostname))) throw new Error("Relay requires WSS (loopback WS allowed for tests)");
@@ -23,6 +24,8 @@ export class BrowserDevice {
       if (payload.kind === "device-ready") {
         if (payload.target !== this.peer?.fingerprint || payload.requester !== this.requester) return;
         this.pending.get(payload.nonce)?.resolve(payload);
+      } else if (payload.kind === "device-event") {
+        if (payload.session === this.session && payload.event) this.onEvent?.(payload.event);
       } else if (payload.session === this.session) {
         const pending = this.pending.get(payload.requestId);
         if (payload.error) pending?.reject(new Error(payload.error)); else pending?.resolve(payload.result);
@@ -62,6 +65,8 @@ export class BrowserDevice {
     void this.client.sendDevicePayload({ kind: "device-request", v: 1, requestId, requester: this.requester, target: this.peer.fingerprint, session: this.session, capability: operation === "device.ping" ? this.capabilities[0] : capabilityFor(operation), operation, params, deadlineAt: Date.now() + 9000 }).catch(error => this.pending.get(requestId)?.reject(error));
     return reply;
   }
+  async subscribe(threadId: string): Promise<any> { return this.call("desktop.subscribe", { threadId }); }
+  async unsubscribe(threadId: string): Promise<void> { await this.call("desktop.unsubscribe", { threadId }).catch(() => {}); }
   close() { this.client.disconnect(); this.lost(); }
   get name() { return this.peer?.deviceName ?? "配对设备"; }
   get fingerprint() { return this.peer?.fingerprint ?? ""; }

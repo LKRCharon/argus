@@ -7,10 +7,11 @@ export function frameDeviceReply(payload: unknown): unknown[] {
   const text = JSON.stringify(payload);
   if (new TextEncoder().encode(text).length > DEVICE_REPLY_LIMIT) throw new Error("Device reply exceeds 8 MiB; narrow history query");
   if (text.length <= CHUNK) return [payload];
-  const reply = payload as { requestId?: string; session?: string };
-  if (!reply.requestId || !reply.session) throw new Error("Unbound large reply");
+  const envelope = payload as { requestId?: string; eventId?: string; session?: string };
+  const id = envelope.requestId ?? envelope.eventId;
+  if (!id || !envelope.session) throw new Error("Unbound large reply");
   const total = Math.ceil(text.length / CHUNK);
-  return Array.from({ length: total }, (_, index) => ({ kind: "device-chunk", requestId: reply.requestId, session: reply.session, index, total, text: text.slice(index * CHUNK, (index + 1) * CHUNK) }));
+  return Array.from({ length: total }, (_, index) => ({ kind: "device-chunk", requestId: id, session: envelope.session, index, total, text: text.slice(index * CHUNK, (index + 1) * CHUNK) }));
 }
 export class DeviceReplyAssembler {
   private entries = new Map<string, { at: number; parts: string[]; next: number; bytes: number }>();
@@ -32,7 +33,9 @@ export class DeviceReplyAssembler {
     if (entry.next !== frame.total) return;
     this.entries.delete(key);
     const result = JSON.parse(entry.parts.join(""));
-    if (result.requestId !== frame.requestId || result.session !== frame.session || result.kind !== "device-reply") throw new Error("Reply binding mismatch");
+    const isReply = result.kind === "device-reply" && result.requestId === frame.requestId;
+    const isEvent = result.kind === "device-event" && result.eventId === frame.requestId;
+    if ((!isReply && !isEvent) || result.session !== frame.session) throw new Error("Reply binding mismatch");
     return result;
   }
 }

@@ -116,10 +116,17 @@ async function loadProjects() {
   projectSelect.replaceChildren(new Option("全部项目", ""), ...projects.map(project => new Option(project.name, project.id)));
   if (projects.some(project => project.id === previous)) projectSelect.value = previous;
 }
+let subscribedPairedThread = "";
 function newChat(projectId = projectSelect.value) {
   const project = projects.find(project => project.id === projectId);
   if (!project) { notice("请先选择一个项目，再新建对话。"); projectSelect.focus(); return; }
-  saveDraft(); generation++; selected = ""; draftProject = projectId;
+  saveDraft(); generation++;
+  if (pairedDevice && subscribedPairedThread) {
+    const prev = subscribedPairedThread; subscribedPairedThread = "";
+    pairedDevice.onEvent = undefined;
+    void pairedDevice.unsubscribe(prev);
+  }
+  selected = ""; draftProject = projectId;
   if (socket) { socket.onclose = null; socket.close(); socket = null; }
   clearTimeout(reconnectTimer);
   running = false; activeTurn = ""; turns = new Map(); liveView = null; nodes.clear(); historyCursor = null; requestsSignature = "";
@@ -257,12 +264,48 @@ function applyViewPatch(patch: Row) {
   else if (patch.op === "remove") { if (Array.isArray(target)) target.splice(Number(key), 1); else delete target[key]; }
   else target[key] = patch.value;
 }
+function handleStreamMessage(message: Row, onRevisionMismatch: () => void) {
+  if (message.type === "connection") connection(message.connected);
+  if (message.type === "error") notice(message.error);
+  if (message.type === "snapshot" && message.threadId === selected) {
+    liveView = message.view; liveRevision = message.revision; scheduleRender();
+  }
+  if (message.type === "patches" && message.threadId === selected) {
+    try {
+      if (!liveView || liveRevision !== message.baseRevision) throw new Error("Stream revision changed");
+      for (const patch of message.patches) applyViewPatch(patch);
+      liveRevision = message.revision; scheduleRender();
+    } catch { onRevisionMismatch(); }
+  }
+  if (message.type === "resync") void loadHistory(false).catch(error => notice(error.message));
+}
 function connectStream(id: string, currentGeneration: number) {
   if (socket) { socket.onclose = null; socket.close(); }
   clearTimeout(reconnectTimer);
   if (pairedDevice) {
     socket = null;
-    const poll = async () => {
+    if (subscribedPairedThread && subscribedPairedThread !== id) {
+      void pairedDevice.unsubscribe(subscribedPairedThread);
+    }
+    subscribedPairedThread = id;
+    let resyncInFlight = false;
+    const resyncSnapshot = () => {
+      if (resyncInFlight || generation !== currentGeneration) return;
+      resyncInFlight = true;
+      void pairedDevice!.call("desktop.snapshot", { threadId: id })
+        .then(message => {
+          if (generation !== currentGeneration) return;
+          if (message?.type === "snapshot") { liveView = message.view; liveRevision = message.revision; scheduleRender(); }
+          connection(true);
+        })
+        .catch(error => { if (generation === currentGeneration) { connection(false); notice((error as Error).message); } })
+        .finally(() => { resyncInFlight = false; });
+    };
+    pairedDevice.onEvent = event => {
+      if (generation !== currentGeneration) return;
+      handleStreamMessage(event, resyncSnapshot);
+    };
+    const fallbackPoll = async () => {
       if (generation !== currentGeneration) return;
       try {
         const message = await pairedDevice!.call("desktop.snapshot", { threadId: id });
@@ -270,29 +313,35 @@ function connectStream(id: string, currentGeneration: number) {
         if (message?.type === "snapshot") { liveView = message.view; liveRevision = message.revision; scheduleRender(); }
         connection(true);
       } catch (error) { connection(false); notice((error as Error).message); }
-      if (generation === currentGeneration) reconnectTimer = window.setTimeout(poll, 1000);
+      if (generation === currentGeneration) reconnectTimer = window.setTimeout(fallbackPoll, 1000);
     };
-    void poll(); return;
+    void pairedDevice.subscribe(id)
+      .then(result => {
+        if (generation !== currentGeneration) return;
+        if (result?.snapshot?.type === "snapshot") {
+          liveView = result.snapshot.view; liveRevision = result.snapshot.revision; scheduleRender();
+        }
+        connection(true);
+      })
+      .catch(error => {
+        if (generation !== currentGeneration) return;
+        const msg = (error as Error).message ?? "";
+        // Graceful fallback only if connecting to a legacy paired host without desktop.subscribe
+        if (/Invalid enum|Unsupported|unknown/i.test(msg)) {
+          void fallbackPoll();
+        } else {
+          connection(false); notice(msg);
+          reconnectTimer = window.setTimeout(() => { if (generation === currentGeneration) connectStream(id, currentGeneration); }, 2500);
+        }
+      });
+    return;
   }
   const eventsUrl = new URL("api/events", appBase); eventsUrl.protocol = location.protocol === "https:" ? "wss:" : "ws:";
   const ws = new WebSocket(eventsUrl); socket = ws;
   ws.onopen = () => ws.send(JSON.stringify({ type: "subscribe", threadId: id, token }));
   ws.onmessage = event => {
     if (generation !== currentGeneration) return;
-    const message = JSON.parse(event.data);
-    if (message.type === "connection") connection(message.connected);
-    if (message.type === "error") notice(message.error);
-    if (message.type === "snapshot" && message.threadId === selected) {
-      liveView = message.view; liveRevision = message.revision; scheduleRender();
-    }
-    if (message.type === "patches" && message.threadId === selected) {
-      try {
-        if (!liveView || liveRevision !== message.baseRevision) throw new Error("Stream revision changed");
-        for (const patch of message.patches) applyViewPatch(patch);
-        liveRevision = message.revision; scheduleRender();
-      } catch { ws.close(); }
-    }
-    if (message.type === "resync") void loadHistory(false).catch(error => notice(error.message));
+    handleStreamMessage(JSON.parse(event.data), () => ws.close());
   };
   ws.onclose = () => {
     if (generation !== currentGeneration) return;

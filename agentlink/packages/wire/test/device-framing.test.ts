@@ -45,3 +45,18 @@ test("assembly rejects reordered chunks and oversize responses", () => {
   expect(() => new DeviceReplyAssembler().accept(frames[1])).toThrow();
   expect(() => frameDeviceReply({ result: "x".repeat(9 * 1024 * 1024) })).toThrow("8 MiB");
 });
+
+test("large device-event frames chunk and reassemble cleanly", () => {
+  const event = {
+    kind: "device-event",
+    eventId: crypto.randomUUID(),
+    session: crypto.randomUUID(),
+    event: { type: "patches", threadId: crypto.randomUUID(), patches: [{ op: "append", path: ["turns", 0, "text"], value: "增量流".repeat(20000) }] },
+  };
+  const frames = frameDeviceReply(event);
+  expect(frames.length).toBeGreaterThan(1);
+  const assembler = new DeviceReplyAssembler();
+  let output: unknown;
+  for (const frame of frames) output = assembler.accept(frame) ?? output;
+  expect(output).toEqual(event);
+});

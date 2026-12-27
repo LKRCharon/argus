@@ -22,6 +22,8 @@ export const deviceOperations = {
   "desktop.settings": thread,
   "desktop.select": thread,
   "desktop.snapshot": thread,
+  "desktop.subscribe": thread,
+  "desktop.unsubscribe": thread,
   "desktop.create": z.object({ projectId: uuid, clientCreationId: id, title: z.string().max(32000) }).strict(),
   "desktop.input": z.object({ threadId: uuid, clientMessageId: id, text: z.string().trim().min(1).max(32000), mode: z.enum(["send", "steer"]) }).strict(),
   "desktop.interrupt": z.object({ threadId: uuid, turnId: uuid }).strict(),
@@ -56,3 +58,4 @@ export const DeviceRequestSchema = z.object({
 }).strict();
 export type DeviceRequest = z.infer<typeof DeviceRequestSchema>;
 export interface DeviceReply { kind: "device-reply"; requestId: string; session: string; result?: unknown; error?: string }
+export interface DeviceEvent { kind: "device-event"; eventId: string; session: string; event: Record<string, unknown> }

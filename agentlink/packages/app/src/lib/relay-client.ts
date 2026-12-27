@@ -98,7 +98,7 @@ export class RelayClient {
     try {
       let payload = await this.chan!.open<any>(msg.data?.enc);
       if (payload?.kind === "device-chunk") { payload = this.assembler.accept(payload); if (!payload) return; }
-      if (payload?.kind === "device-ready" || payload?.kind === "device-reply") {
+      if (payload?.kind === "device-ready" || payload?.kind === "device-reply" || payload?.kind === "device-event") {
         this.onDevicePayload?.(payload); return;
       }
       if (payload?.kind === "agent-event") {
