@@ -1,9 +1,9 @@
-import { randomUUID } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import { relative, sep } from "node:path";
-import { check, action, tools, type Profile, type Resource } from "./schema";
-import { digest, Edits, Vault } from "./storage";
+import { check, action, tools, type Profile, type Resource, type Tool } from "./schema";
+import { digest, Edits, Vault, type State } from "./storage";
 import { identity, sync } from "./resources";
-import { active, same, scan, switchProvider } from "./providers";
+import { active, gatewayProfile, same, scan, switchProvider } from "./providers";
 import type { Roots } from "./formats";
 import { migration } from "./migration";
 
@@ -24,9 +24,17 @@ export interface Plan {
 
 export class Workbench {
   readonly vault: Vault;
+  gatewayPort?: number;
   constructor(readonly roots: Roots, private readonly ccDatabase?: string) {
     this.vault = new Vault(roots.home);
     this.vault.recover();
+  }
+
+  private current(state: State, t: Tool) {
+    const link = state.gateway?.links[t];
+    if (!link) return active(this.roots, t, state.profiles);
+    const native = gatewayProfile(t, state.gateway!.port, link);
+    return active(this.roots, t, [native]) === link.profile ? link.profile : "error";
   }
 
   state() {
@@ -35,7 +43,14 @@ export class Workbench {
     return {
       revision,
       providers: state.profiles.map(p => ({ ...summary(p), id: p.id })),
-      active: Object.fromEntries(tools.map(t => [t, active(this.roots, t, state.profiles)])),
+      active: Object.fromEntries(tools.map(t => [t, this.current(state, t)])),
+      links: Object.fromEntries(tools.flatMap(t => {
+        const b = state.gateway?.links[t];
+        if (!b) return [];
+        return [[t, { id: b.profile, model: b.model, protocol: b.protocol,
+          url: gatewayProfile(t, state.gateway!.port, b).url }]];
+      })) as Partial<Record<Tool, { id: string; model: string; protocol: Profile["protocol"]; url: string }>>,
+      rates: state.rates ?? {},
       resources: state.resources.map(({ name, kind, targets }) => ({ name, kind, targets })),
       history: state.history.map(({ id, when, label, files }) => ({ id, when, label, count: files.length })),
     };
@@ -52,6 +67,8 @@ export class Workbench {
     const a = parsed.data;
     const { state, revision } = this.vault.load();
     check(expected === undefined || revision === expected, "工作台已变化，请刷新页面。");
+    check(!state.gateway || state.gateway.port === this.gatewayPort,
+      "另一工作台持有网关，请在原工作台操作。");
     const e = new Edits(), notes: string[] = [], r = this.roots;
     let title: string;
     switch (a.op) {
@@ -70,7 +87,8 @@ export class Workbench {
       }
       case "scan":
       case "import": {
-        const list = a.op === "scan" ? scan(r, e, a.tool) : a.profiles;
+        const list = (a.op === "scan" ? scan(r, e, a.tool) : a.profiles)
+          .filter(p => !p.key.startsWith("argus-local-"));
         check(list.length, "没有可导入的直接 API 凭据。可改用手动添加，不读取 OAuth 或外部环境变量。");
         for (const p of list) {
           if (state.profiles.some(q => same(p, q))) continue;
@@ -86,15 +104,67 @@ export class Workbench {
       case "forget": {
         const p = state.profiles.find(p => p.id === a.id);
         check(p, "配置不存在。");
-        check(!tools.some(t => active(r, t, state.profiles) === a.id), "请先切换仍使用此配置的工具。");
+        check(!tools.some(t => state.gateway?.links[t]?.profile === a.id || this.current(state, t) === a.id),
+          "请先切换仍使用此配置的工具。");
+        check(!state.history.some(item => tools.some(t => item.gateway?.links[t]?.profile === a.id)),
+          "恢复网关历史还需要这份配置，请保留到相关备份过期。");
         state.profiles = state.profiles.filter(p => p.id !== a.id);
+        if (state.rates) delete state.rates[a.id];
         title = "移除 " + p.name;
         notes.push("仅从工作台移除。已存在的原生文件和历史备份会保留。此操作不可撤销。");
+        break;
+      }
+      case "pricing": {
+        const p = state.profiles.find(p => p.id === a.id);
+        check(p, "配置不存在。");
+        (state.rates ??= {})[p.id] = a.rates;
+        title = "保存计费设置 · " + p.name;
+        notes.push(p.model + " · " + new URL(p.url).host,
+          a.rates.requests ? "每个 UTC 自然月最多转发 " + a.rates.requests + " 次生成请求。" : "不限制每月生成请求次数。",
+          a.rates.input === null ? "不估算新增费用。" : "每百万 Token 输入 $" + a.rates.input + "，输出 $" + a.rates.output + "。仅对后续请求生效。");
+        break;
+      }
+      case "gateway-bind": {
+        const p = state.profiles.find(p => p.id === a.id);
+        check(p && this.gatewayPort, "网关尚未启动或配置不存在。");
+        const gateway = state.gateway ??= { port: this.gatewayPort, links: {} };
+        check(gateway.port === this.gatewayPort && !gateway.links[a.tool], "请检查网关端口或已有接入。");
+        check(!p.key.startsWith("argus-local-"), "不支持将本机网关作为上游。");
+        const b = gateway.links[a.tool] = { profile: p.id, protocol: p.protocol, model: p.model,
+          token: "argus-local-" + randomBytes(32).toString("hex") };
+        const local = gatewayProfile(a.tool, gateway.port, b);
+        switchProvider(r, e, a.tool, local, true);
+        title = a.tool + " · 接入本机网关";
+        notes.push(local.url + " → " + p.url + " · " + p.model,
+          "仅首次接入需要工具重新加载配置。原生文件保存专用本机令牌。所有模型请求将使用所选上游模型。",
+          warnings[a.tool], "使用期间需要保持 Argus 运行。后续同协议切换无需重启，下一次请求会发往新供应商。");
+        break;
+      }
+      case "gateway-unbind": {
+        const gateway = state.gateway, b = gateway?.links[a.tool];
+        check(gateway && b, "此工具未接入网关。");
+        const p = state.profiles.find(p => p.id === b.profile);
+        check(p && this.current(state, a.tool) === p.id, "工具配置已改变，无法安全写回。");
+        delete gateway.links[a.tool];
+        switchProvider(r, e, a.tool, p);
+        title = a.tool + " · 恢复直连";
+        notes.push("将当前配置的真实 API 密钥写回工具。旧的网关令牌立即停止接收新请求，请重新加载工具。", p.url + " · " + p.model);
         break;
       }
       case "switch": {
         const p = state.profiles.find(p => p.id === a.id);
         check(p, "配置不存在。");
+        const b = state.gateway?.links[a.tool];
+        if (b) {
+          check(this.gatewayPort === state.gateway?.port && this.current(state, a.tool) === b.profile,
+            "本机网关未就绪或工具配置已改变，请重新检查。");
+          check(b.protocol === p.protocol, "热切换要求协议一致。更换协议请先恢复直连并重新接入。");
+          check(b.profile !== p.id && !p.key.startsWith("argus-local-"), "已在使用该配置或目标不可用。");
+          b.profile = p.id;
+          title = a.tool + " · 热切换到 " + p.name;
+          notes.push(p.url + " · " + p.model, "不改动工具文件。在途请求继续由原供应商完成。后续请求和随附的上下文会发送给新供应商。");
+          break;
+        }
         switchProvider(r, e, a.tool, p);
         check(e.writes.size, "原生配置已经一致。");
         title = a.tool + " → " + p.name;
@@ -109,8 +179,13 @@ export class Workbench {
           e.set(f.path, f.before);
         }
         state.resources = last.resources;
+        if (last.gateway !== undefined) {
+          check(!last.gateway || last.gateway.port === this.gatewayPort, "恢复前请先启动原网关。");
+          state.gateway = last.gateway ?? undefined;
+        }
         title = "回滚 · " + last.label;
-        notes.push("恢复上次操作前的文件内容和资源清单。此条备份将被消费。");
+        notes.push(last.gateway !== undefined && !last.files.length ? "恢复上次切换前的网关路由，不改写工具文件。" :
+          "恢复上次操作前的文件内容和设置。此条备份将被消费。");
         break;
       }
       case "sync":
@@ -130,6 +205,11 @@ export class Workbench {
       });
     }
     return { title, notes, paths, run: () => {
+      if (a.op === "switch" && state.gateway?.links[a.tool]) {
+        const current = this.vault.load().state;
+        check(current.gateway?.links[a.tool] && this.current(current, a.tool) === current.gateway.links[a.tool]!.profile,
+          "网关接入配置已变化，请重新预览。");
+      }
       this.vault.commit(revision, state, e, title, a.op === "restore", a.op === "sync");
       return { message: "已完成 · " + title };
     } };

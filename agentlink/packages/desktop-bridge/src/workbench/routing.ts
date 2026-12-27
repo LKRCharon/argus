@@ -9,7 +9,7 @@ const routing = z.discriminatedUnion("op", [
   z.object({ op: z.literal("watch"), tool, primary: id, backup: id }).strict(),
 ]);
 type Policy = {
-  primary: string; backup: string; tool: Tool; failures: number;
+  primary: string; backup: string; tool: Tool; failures: number; requestFailures: number;
   status: "watching" | "paused" | "switched"; detail: string; nextAt: number;
 };
 type Watch = {
@@ -40,6 +40,18 @@ export class Routing {
   close() {
     this.cancelled.abort();
     for (const t of this.watchers.keys()) this.stop(t);
+  }
+  observe(tool: Tool, profile: string, status: number) {
+    const w = this.watchers.get(tool);
+    if (!w || !this.current(w) || w.policy.primary !== profile) return;
+    const p = w.policy;
+    p.requestFailures = status === 429 || status >= 500 ? p.requestFailures + 1 : 0;
+    // At the threshold, check the standby immediately. A failing standby
+    // can only be checked again on the regular cadence. Never replay a POST.
+    if (p.requestFailures === 3 && !w.busy) {
+      p.nextAt = 0;
+      void this.poll(w);
+    }
   }
   private current(w: Watch) {
     return !w.cancel.signal.aborted && this.watchers.get(w.policy.tool) === w && w.policy.status === "watching";
@@ -76,12 +88,13 @@ export class Routing {
       this.record(b);
       policy.failures = outage.has(a.status) ? policy.failures + 1 : 0;
       policy.detail = "主用 " + formatSample(a) + "　备用 " + formatSample(b);
-      if (policy.failures < 3 || b.status !== "ready") return;
+      if ((policy.failures < 3 && policy.requestFailures < 3) || b.status !== "ready") return;
       // This is the same file transaction the user previewed on opt-in.
       // All original contents and the vault revision must still match.
       w.change.run();
       policy.status = "switched";
-      policy.detail = "已备份并切到 " + backup.name + "。请重启工具核验。自动切换已停止。";
+      policy.detail = "已备份并切到 " + backup.name +
+        (w.change.paths.length ? "。请重启工具核验。" : "。下次请求生效，无需重启。") + "自动切换已停止。";
     } catch {
       if (this.current(w)) this.pause(w, "配置冲突或监测异常，已暂停。请核对原生文件和备份记录。");
     } finally {
@@ -148,7 +161,8 @@ export class Routing {
       title: "启用自动切换 · " + a.tool, paths: change.paths,
       notes: ["将用各自的 API 密钥每分钟读取一次模型列表，仅本次服务运行期间有效。",
         "主用  " + address(primary), "备用  " + address(backup),
-        "主用连续 3 次网络失败、超时、HTTP 429 或 5xx，且备用列出目标模型时，自动备份并写入以下配置。之后停止监测。",
+        change.paths.length ? "主用连续 3 次网络失败、超时、HTTP 429 或 5xx，且备用列出目标模型时，自动备份并写入以下配置。之后停止监测。" :
+          "连续 3 次探测故障或连续 3 次生成请求返回 429、5xx，且备用列出目标模型时，热切换一次并停止监测。",
         "切换会影响后续请求的接收方及费用。不会转发或重试当前对话。", ...change.notes.slice(1)],
       run: async () => {
         valid();
@@ -156,7 +170,7 @@ export class Routing {
         this.stop(a.tool);
         const watch: Watch = {
           revision: version, change, busy: false, cancel: new AbortController(),
-          policy: { tool: a.tool, primary: primary.id, backup: backup.id, failures: 0,
+          policy: { tool: a.tool, primary: primary.id, backup: backup.id, failures: 0, requestFailures: 0,
             nextAt: 0, status: "watching", detail: "首次检测中" },
         };
         this.watchers.set(a.tool, watch);

@@ -5,7 +5,8 @@ import { join } from "node:path";
 import { seed } from "./demo";
 import { type Fleet, configuredFleet } from "./fleet";
 import { roots } from "./formats";
-import { check, Notice } from "./schema";
+import { check, Notice, tool } from "./schema";
+import { LocalApi } from "./local-api";
 import { Workbench, type Plan } from "./workbench";
 import { Routing } from "./routing";
 import { demoProbe } from "./health";
@@ -23,7 +24,8 @@ async function buildClient(web: string) {
   return build.outputs[0].text();
 }
 
-export async function serve(desk: Workbench, fleet: Fleet | null, demo: boolean, fleetError = false) {
+export async function serve(desk: Workbench, fleet: Fleet | null, demo: boolean, fleetError = false,
+  activity?: (enabled: boolean) => void) {
   const packaged = typeof ARGUS_PACKAGED !== "undefined" && ARGUS_PACKAGED;
   const web = packaged ? import.meta.dir : join(import.meta.dir, "../../web/workbench");
   const assets = new Map([
@@ -35,6 +37,13 @@ export async function serve(desk: Workbench, fleet: Fleet | null, demo: boolean,
   const icon = Bun.file(join(web, packaged ? "icon.png" : "../../../../../docs/assets/argus-icon-transparent.png"));
   const pending = new Map<string, { expires: number; plan: Plan }>();
   const routes = new Routing(desk, demo ? demoProbe : undefined);
+  const api = new LocalApi(desk, {
+    activity,
+    result: (t, id, status) => routes.observe(t, id, status),
+    invoke: demo ? async (_url, _init, p) => Response.json({
+      model: p.model, usage: { input_tokens: 1240, output_tokens: 320 },
+    }) : undefined,
+  });
   const monitor = setInterval(() => { void routes.tick(); }, 2000);
   monitor.unref();
   const purge = () => {
@@ -44,7 +53,20 @@ export async function serve(desk: Workbench, fleet: Fleet | null, demo: boolean,
   cleanup.unref();
   async function request(path: string, body: Record<string, any>) {
     purge();
-    if (path === "state") return { ...desk.state(), ...routes.status(), demo, fleet: !!fleet, fleetError };
+    if (path === "state") return { ...desk.state(), ...routes.status(), gateway: api.status(), demo, fleet: !!fleet, fleetError };
+    if (demo && path === "gateway-demo") {
+      const t = tool.parse(body.tool);
+      const b = desk.vault.load().state.gateway?.links[t];
+      check(b, "请先接入本机网关。");
+      const suffix = { responses: "v1/responses", anthropic: "v1/messages", chat: "v1/chat/completions",
+        genai: "v1beta/models/demo:generateContent" }[b.protocol];
+      const r = await fetch("http://127.0.0.1:" + api.status().port + "/" + t + "/" + suffix, {
+        method: "POST", redirect: "error", headers: { Authorization: "Bearer " + b.token, "Content-Type": "application/json" },
+        body: JSON.stringify({ model: b.model, input: "demo" }),
+      });
+      check(r.ok, r.status === 429 ? "此配置已达到本月请求上限。" : "演示请求失败。");
+      return { message: "演示请求已由 " + (await r.json() as { model: string }).model + " 完成" };
+    }
     if (path === "stop-watch") return routes.stop(body.tool);
     if (demo && path === "outage") return routes.demoOutage(body.tool);
     if (path === "edit") return desk.edit(body.id);
@@ -106,6 +128,7 @@ export async function serve(desk: Workbench, fleet: Fleet | null, demo: boolean,
     clearInterval(monitor);
     clearInterval(cleanup);
     routes.close();
+    api.close();
     pending.clear();
     server.stop(true);
   } };
@@ -125,7 +148,12 @@ if (import.meta.main) {
       try { fleet = configuredFleet(home, desk.vault.dir, process.env); }
       catch { fleetError = true; }
     }
-    const app = await serve(desk, fleet, demo, fleetError);
+    let enabled = false, announced = false;
+    const announce = (active: boolean) => {
+      enabled = active;
+      if (announced) process.stdout.write("GATEWAY " + (active ? "ON" : "OFF") + "\n");
+    };
+    const app = await serve(desk, fleet, demo, fleetError, announce);
     const finish = () => { app.stop(); process.exit(0); };
     for (const signal of ["SIGINT", "SIGTERM"] as const) process.once(signal, finish);
     if (checkOnly) {
@@ -142,11 +170,13 @@ if (import.meta.main) {
       finish();
     } else if (native) {
       // Readiness stays on the parent's private pipe. EOF also covers a
-      // crashed host, so a watcher cannot outlive its owning window.
+      // crashed host, so a watcher cannot outlive Argus.
       process.stdin.once("end", finish);
       process.stdin.once("error", finish);
       process.stdin.resume();
       process.stdout.write(app.url + "\n");
+      announced = true;
+      announce(enabled);
     } else {
       console.log("Argus Workbench" + (demo ? " · DEMO" : "") + "\n" + app.url + "\n仅限本机访问，请勿分享此链接。");
     }
