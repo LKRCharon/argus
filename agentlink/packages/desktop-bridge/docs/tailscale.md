@@ -38,9 +38,10 @@ flowchart LR
 ```bash
 cd agentlink
 bun install --frozen-lockfile
-bun run desktop:build
 bun run tailscale:up
 ```
+
+首次启动时，若缺少浏览器或配对页面的脚本，启动器会自动构建两者。后续更新源码后运行 `bun run desktop:build` 可重新构建。使用 `ARGUS_WEB_ASSETS` 时，请自行提供两套页面资源，启动器不会改写自定义目录。
 
 也可以通过 daemon CLI 启动：
 
@@ -48,19 +49,32 @@ bun run tailscale:up
 bun run daemon tailscale up
 ```
 
-首次运行（当前无已授权设备时）会自动生成一次性配对码并打印：
-- **Web（E2EE 配对模式）**：`https://<你的机器>.<tailnet>.ts.net/?transport=paired&relay=wss://...&code=NNNN-XXXXXX`
-- **Android 配对链接**：`argus://pair?code=NNNN-XXXXXX&relay=wss://<你的机器>.<tailnet>.ts.net/ws`
+首次启动且没有已授权设备时，终端会显示一枚有效期五分钟的配对码。默认配对允许发送指令、停止任务和处理审批。如果只想用手机看进度，请在启动时选择只读模式。
+
+```bash
+bun run tailscale:up --role viewer
+```
 
 ### 第 3 步：在手机或另一台电脑打开连接
 
-- **浏览器（Windows / Mac / iPad / 手机浏览器）**：直接打开终端打印的 Web 链接，中继地址和配对码会自动填好，点 **连接** 即可（之后再次打开自动选中已配对设备，一键重连）。
-- **Android App**：输入终端显示的 `wss://<你的机器>.<tailnet>.ts.net/ws` 与配对码（或打开 `argus://pair?...` 链接）。
-- **后续新增其他设备**：随时加 `--pair` 再配一台：
+1. 在宿主机上打开终端打印的 **本机配对管理** 链接。该链接包含本次进程的管理凭证，请勿转发或截屏分享。页面打开后会清除地址栏中的凭证，刷新后请从终端重新打开。
+2. 选择 **浏览器**，用手机相机扫码，或将「复制配对链接」得到的链接发送给自己的另一台电脑。核对中继地址和预填配对码，点击「连接」。使用 Android 原生客户端时，请切换到 **Android 应用**，用 Argus 内置扫码功能读取二维码。
+3. 回到管理页核对设备名、指纹和权限。每个码只能完成一次配对。服务运行期间可继续添加设备，无需重启。若想更换待配对设备的权限，请先取消当前码，再按所需权限生成新码。
 
-```bash
-bun run tailscale:up --pair
-```
+二维码在本机生成。浏览器链接形如 `https://<host>/?transport=paired&relay=…#code=NNNN-XXXXXX`，配对码放在 URL 片段中，浏览器请求页面时不会把它发送给 HTTP 服务。旧版 `?code=…` 链接也可以使用。Android 继续使用 `argus://pair?code=…&relay=…`。两种二维码都包含一次性配对码，只应提供给预期设备。
+
+### 管理已授权设备
+
+| 操作 | 生效范围 |
+| --- | --- |
+| 只读 | 可以阅读所有可见会话、设备状态、配额和告警。浏览器可以订阅更新，不会切换宿主机前台会话。 |
+| 控制与审批 | 可以查看、发送、中断和审批。只授权给可信设备。 |
+| 重新配对 | 同一身份重新配对会替换原权限，从控制改为只读也会移除旧的控制和审批权限。 |
+| 撤销授权 | 立即撤销该身份在当前权限文件中的设备授权，并关闭这条配对通道。其他设备和已经开始的任务继续运行。 |
+
+设备列表的「已连接」表示存在有效的设备会话。网络异常后，状态可能要等心跳超时才更新。撤销不会删除共享的 AgentLink 配对密钥，也不会关闭单独启用的 `--direct-web`、其他独立服务或设备上已保存的内容。需要隔离只读设备时，请保持默认配对入口，避免为该设备同时提供直连权限。
+
+真机验证时，可先用浏览器连接一台可控制设备，再从本机页面添加一台只读手机。两端打开同一会话，确认都能看到更新。撤销手机后，在第一台设备刷新会话，确认它仍可继续工作。
 
 ---
 
@@ -70,9 +84,11 @@ bun run tailscale:up --pair
 | --- | --- |
 | `bun run tailscale:up` | 一键启动（默认 E2EE 配对模式；无已授权设备时自动开启配对） |
 | `bun run tailscale:up --pair` | 启动并额外生成一个新配对码 |
+| `bun run tailscale:up --role viewer` | 限制本次启动中新配对的设备只能查看，保留已有设备授权。已有设备时可加 `--pair` 立即出码 |
+| `bun run tailscale:up --no-pair` | 本次运行禁止签发配对码，仍可查看和撤销已有授权 |
 | `bun run tailscale:up --https-port 8443` | 如果 443 端口已被你本机其他 Tailscale Serve 服务占用，改用 8443（绝不会覆盖现有服务） |
 | `bun run tailscale:up --direct-web` | 允许你自己的 Tailscale 账号免配对直接打开 `https://<host>.ts.net/`，并支持下方零 VPS 跨机协作 MCP（强制校验 Tailscale 注入的 `Tailscale-User-Login` 为本机所属账号） |
-| `bun run tailscale:up --app-view` | 为新配对设备同时开启原窗口视图能力（`view.read` / `view.control`） |
+| `bun run tailscale:up --app-view` | 只读设备额外可观看已选窗口，控制设备还可操作窗口。需要本机已启用 AppView |
 | `bun run tailscale:status` | 查看 Tailscale 状态、Serve 端口映射与已授权设备 |
 | `bun run tailscale:down` | 仅关闭 Argus 占用的 `tailscale serve` HTTPS 端口，不影响其他服务 |
 
@@ -111,3 +127,4 @@ export ARGUS_COLLAB_DEVICES='[
 2. 默认模式下，Tailscale 域名入口仅提供静态配对页面与 `/ws` 密文中继；所有 `/api/*` 直接接口在 Tailscale 域名上返回 `403`。
 3. 显式开启 `--direct-web` 时，每次请求都强制校验 `Tailscale-User-Login` 与本机 Tailscale 账号一致（由 `tailscaled` 剥离客户端伪造头后注入），写操作额外要求 `https://` 严格同源与随机 `X-Argus-Token`。
 4. 若目标 HTTPS 端口已被其他 `tailscale serve` 服务占用，启动器会直接拒绝并提示换用 `--https-port 8443`，绝不静默覆盖。
+5. 仅 Tailscale 启动器提供本机配对管理页。它复用现有回环端口，管理请求需要本机同源和独立的随机凭证。Tailscale 域名、登录网关和普通 Desktop Web 令牌均无管理权限。

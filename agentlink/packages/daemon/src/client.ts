@@ -393,6 +393,8 @@ async function serveChan(conn: WsConn, chan: SecureChannel, device: DeviceInfo):
 }
 
 export interface RunPairOptions {
+  /** Cancel a pending local invitation, including while waiting for confirmation. */
+  signal?: AbortSignal;
   onCode?: (display: string) => void;
   /** 配对完成后是否进入服务循环（测试时关闭） */
   serve?: boolean;
@@ -408,6 +410,7 @@ export interface RunPairOptions {
 
 /** A 方：生成配对码并等待对端 */
 export async function runPair(opts: RunPairOptions = {}): Promise<PairingResult> {
+  opts.signal?.throwIfAborted();
   const identity = loadOrCreateIdentity();
   const device = deviceInfo();
   const maxAttempts = 5;
@@ -416,7 +419,10 @@ export async function runPair(opts: RunPairOptions = {}): Promise<PairingResult>
   for (let attempt = 0; attempt < maxAttempts; attempt++) {
     const code = generatePairCode();
     const conn = await WsConn.connect(targetRelay);
+    const cancel = () => conn.close();
+    opts.signal?.addEventListener("abort", cancel, { once: true });
     try {
+      opts.signal?.throwIfAborted();
       conn.send({ op: "join-pair", nameplate: code.nameplate });
       const joined = await conn.wait((m) => m.op === "pair-joined" || m.op === "error");
       if (joined.op === "error") {
@@ -429,6 +435,7 @@ export async function runPair(opts: RunPairOptions = {}): Promise<PairingResult>
         conn.close();
         continue;
       }
+      opts.signal?.throwIfAborted();
       opts.onCode?.(code.display);
       if (opts.json) {
         process.stdout.write(JSON.stringify({ type: "pair_code", code: code.display, ttlSeconds: 300 }) + "\n");
@@ -436,6 +443,7 @@ export async function runPair(opts: RunPairOptions = {}): Promise<PairingResult>
       if (!opts.quiet) console.log(`配对码: ${code.display}（5 分钟内有效，等待对端输入…）`);
       const session = new PairingSession({ role: "A", secret: code.secret, identity, device });
       const result = await doPairing(conn, session, "A");
+      opts.signal?.throwIfAborted();
       const longTermKey = finalizePair(identity, result);
       if (opts.json) {
         process.stdout.write(JSON.stringify({
@@ -456,6 +464,8 @@ export async function runPair(opts: RunPairOptions = {}): Promise<PairingResult>
     } catch (e) {
       conn.close();
       throw e;
+    } finally {
+      opts.signal?.removeEventListener("abort", cancel);
     }
   }
   throw new Error("多次分配配对房间失败，请重试");

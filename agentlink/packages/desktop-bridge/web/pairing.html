@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>设备配对 · Argus</title>
+  <link rel="stylesheet" href="./pairing.css">
+</head>
+<body>
+  <header>
+    <div class="wrap bar">
+      <div class="brand"><span aria-hidden="true">A</span>Argus</div>
+      <div class="host"><i data-icon="host"></i><span id="host">本机</span></div>
+    </div>
+  </header>
+  <main class="wrap">
+    <h1>设备配对</h1>
+    <p class="intro">在同一 Tailscale 网络中连接手机或另一台电脑。请勿分享本机管理链接。</p>
+    <p id="message" role="status">正在连接本机服务…</p>
+    <div id="content" hidden>
+      <section id="active" class="panel" aria-label="一次性配对码" hidden>
+        <div class="qr"><canvas id="qr" aria-label="配对二维码"></canvas></div>
+        <div class="details">
+          <div class="switch" role="group" aria-label="扫码方式">
+            <button id="web" aria-pressed="true"><i data-icon="web"></i>浏览器</button>
+            <button id="android" aria-pressed="false"><i data-icon="phone"></i>Android 应用</button>
+          </div>
+          <h2 id="instruction"></h2>
+          <p id="access"></p>
+          <div class="code-row">
+            <code id="code"></code>
+            <span class="count"><i data-icon="timer"></i><span id="time"></span></span>
+          </div>
+          <div class="actions">
+            <button class="primary" id="copy"><i data-icon="copy"></i><span id="copy-text">复制配对链接</span></button>
+            <button class="quiet" id="cancel">取消配对</button>
+          </div>
+          <input id="manual" readonly hidden aria-label="手动复制配对链接">
+        </div>
+      </section>
+      <section id="idle" class="panel" hidden>
+        <h2 id="next-title">添加设备</h2>
+        <p id="outcome" role="status"></p>
+        <fieldset id="choices">
+          <legend>新设备权限</legend>
+          <label><input type="radio" name="role" value="viewer" checked>只读</label>
+          <label id="control-option"><input type="radio" name="role" value="controller">控制与审批</label>
+        </fieldset>
+        <p id="role-hint"></p>
+        <button class="primary" id="invite"><i data-icon="qr"></i>生成配对码</button>
+      </section>
+      <div class="list-title"><h2>已授权设备<span id="total"></span></h2><button id="refresh" class="quiet"><i data-icon="refresh"></i>刷新</button></div>
+      <section id="devices" aria-label="已授权设备"></section>
+      <footer><i data-icon="shield"></i><span>配对码仅可使用一次。撤销授权后，该设备将无法继续通过配对通道访问此电脑。</span></footer>
+    </div>
+    <noscript>请启用 JavaScript 后从终端重新打开本机配对管理链接。</noscript>
+  </main>
+  <script type="module" src="./pairing.js"></script>
+</body>
+</html>

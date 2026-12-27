@@ -1,6 +1,7 @@
 type Row = Record<string, any>;
 
 export interface FleetPanelHost {
+  canApprove: () => boolean;
   api: (path: string, body?: Row) => Promise<Row>;
   getGateway: () => Row | null;
   getDeviceName: () => string;
@@ -225,6 +226,7 @@ export class FleetPanel {
       const box = el("div", `fleet-alert ${item.severity ?? "info"}`);
       box.append(el("strong", undefined, item.title ?? "告警"));
       if (item.detail) box.append(el("pre", "fleet-alert-detail", item.detail));
+      if (!this.host.canApprove()) { section.append(box); continue; }
       const actionsRow = el("div", "fleet-alert-actions");
       for (const act of item.actions ?? []) {
         const btn = el("button", "fleet-action-btn", act.label);

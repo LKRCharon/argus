@@ -61,6 +61,7 @@ bun run chatgpt demo
 **没有云服务器？用 Tailscale 一条命令一把跑通**：见
 [Tailscale 零云服务器指南](agentlink/packages/desktop-bridge/docs/tailscale.md)（`cd agentlink && bun run tailscale:up`），
 单进程内嵌 E2EE 中继与 Desktop Web，自动配置 `tailscale serve` 私有 HTTPS/WSS、一键配对授权，并支持零 VPS 的 Mac ↔ Windows 协作 MCP。
+从宿主机终端打开「本机配对管理」，即可用浏览器或 Android 扫码连接、在线添加设备和撤销授权。只想用手机看进度时，运行 `bun run tailscale:up --role viewer`，本次启动新增的设备只能查看。请将管理链接留在宿主机上。
 
 需要跨设备（Web、Android、Mac/Windows）远程控制与协作开发，可使用集成的
 [Argus Desktop Web](agentlink/packages/desktop-bridge/README.md)、

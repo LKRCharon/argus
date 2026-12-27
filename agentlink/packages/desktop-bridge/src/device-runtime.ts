@@ -67,6 +67,17 @@ export class DeviceRuntimeHub {
     return this.options.readPeers ? this.options.readPeers() : listPeers();
   }
 
+  /** An attached host-side relay socket alone does not mean the peer is online. */
+  isConnected(peerId: string): boolean {
+    return this.channels.get(peerId)?.connected ?? false;
+  }
+
+  async closePeer(peerId: string): Promise<void> {
+    const channel = this.channels.get(peerId);
+    this.channels.delete(peerId);
+    await channel?.close();
+  }
+
   /** All paired peers currently granted at least one capability in config. */
   configuredPeerIds(): string[] {
     const parsed = Config.parse(JSON.parse(readFileSync(this.configPath, "utf8")));
@@ -109,7 +120,7 @@ export class DeviceRuntimeHub {
       setEventSink: (sink?: (event: DeviceEvent) => void) => channel.setEventSink(sink),
       disconnect: () => channel.disconnect(),
       close: async () => {
-        this.channels.delete(peerId);
+        if (this.channels.get(peerId) === channel) this.channels.delete(peerId);
         await channel.close();
       },
     };

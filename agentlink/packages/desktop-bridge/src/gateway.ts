@@ -109,6 +109,7 @@ export function createGateway(options: GatewayOptions) {
         const upstream = new URL(rest.slice(slash) + url.search, device.upstream);
         // A leading // must never turn a user-controlled path into a host.
         if (upstream.origin !== device.upstream) return json({ error: "Invalid path" }, 400);
+        if (upstream.pathname.startsWith("/pairing/")) return json({ error: "Local pairing only" }, 403);
         if (request.method === "GET" && desktopFiles[upstream.pathname]) {
           const file = Bun.file(join(webAssets, desktopFiles[upstream.pathname]));
           if (!await file.exists()) return json({ error: "控制界面暂不可用" }, 503);

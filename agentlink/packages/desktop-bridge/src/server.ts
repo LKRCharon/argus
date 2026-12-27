@@ -2,7 +2,7 @@ import { randomBytes } from "node:crypto";
 import { mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Server, ServerWebSocket } from "bun";
-import { RelayCore, type Client as RelayClient } from "../../relay/src/relay";
+import { DEFAULT_OPTIONS, RelayCore, type Client as RelayClient } from "../../relay/src/relay";
 import { DesktopBridge } from "./bridge";
 import { Deliveries } from "./delivery";
 import {
@@ -24,6 +24,7 @@ import {
 } from "./workspace-handoff";
 import { TelegramInteractiveBridge } from "./alert-hub";
 import { collectHostTelemetry } from "./telemetry";
+import type { TailscalePairing } from "./tailscale-pairing";
 
 export interface DesktopServerOptions {
   port?: number;
@@ -39,6 +40,8 @@ export interface DesktopServerOptions {
   tailscaleOwnerLogin?: string | null;
   /** Mount embedded AgentLink E2EE Relay at `/ws` on the same loopback server (zero-VPS mode). */
   embedRelay?: boolean;
+  /** Available only in the Tailscale launcher, never over its shared origin. */
+  localPairing?: () => TailscalePairing;
   /** Disable Telegram polling auto-start (e.g. in isolated tests). */
   disableTelegram?: boolean;
 }
@@ -127,7 +130,7 @@ export function startDesktopServer(options: DesktopServerOptions = {}): RunningD
     telegramBridge.startPolling();
   }
 
-  const relayCore = embedRelay ? new RelayCore() : null;
+  const relayCore = embedRelay ? new RelayCore(options.localPairing ? { ...DEFAULT_OPTIONS, hostWaitMs: 5000 } : undefined) : null;
   let nextRelayClientId = 1;
   const relaySweepTimer = relayCore ? setInterval(() => relayCore.sweep(), 60_000) : null;
   relaySweepTimer?.unref();
@@ -162,6 +165,28 @@ export function startDesktopServer(options: DesktopServerOptions = {}): RunningD
       const path = url.pathname;
 
       try {
+        if (path.startsWith("/pairing/")) {
+          if (!options.localPairing) return json({ error: "Not found" }, 404);
+          if (host !== `127.0.0.1:${boundPort}` ||
+              [...request.headers.keys()].some(key => /^(forwarded$|x-forwarded-|tailscale-)/i.test(key))) {
+            return json({ error: "Local pairing only" }, 403);
+          }
+          if (request.method === "GET" && ["/pairing/", "/pairing/pairing.js", "/pairing/pairing.css"].includes(path)) {
+            const file = Bun.file(join(webRoot, path === "/pairing/" ? "pairing.html" : path.slice("/pairing/".length)));
+            if (!await file.exists()) return json({ error: "Run bun run desktop:build first" }, 503);
+            return new Response(file, { headers: responseHeaders });
+          }
+          if (path !== "/pairing/action" || request.method !== "POST") return json({ error: "Not found" }, 404);
+          const pairing = options.localPairing();
+          // Even status includes the current one-time invitation. Never accept the Desktop API token here.
+          if (!sameOrigin(request) || !validToken(request.headers.get("x-argus-pairing"), pairing.token)) {
+            return json({ error: "请从本机终端重新打开配对管理链接" }, 403);
+          }
+          if (request.headers.get("content-type")?.split(";")[0].trim() !== "application/json") return json({ error: "JSON required" }, 415);
+          const body = await readJsonBody(request, 1024);
+          return json(pairing.dispatch(body));
+        }
+
         if (path === "/health" && request.method === "GET") {
           return json({
             ok: true,
