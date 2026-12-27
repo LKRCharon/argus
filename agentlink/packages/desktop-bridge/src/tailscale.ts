@@ -374,8 +374,8 @@ export function buildTailscaleUrls(dnsName: string, httpsPort = 443, pairCode?: 
   const origin = `https://${host}`;
   const relayUrl = `wss://${host}/ws`;
   const params = new URLSearchParams({ transport: "paired", relay: relayUrl });
-  if (pairCode) params.set("code", pairCode);
-  const pairedWebUrl = `${origin}/?${params.toString()}`;
+  // A fragment stays out of the HTTP request and reverse proxy access logs.
+  const pairedWebUrl = `${origin}/?${params}${pairCode ? "#code=" + encodeURIComponent(pairCode) : ""}`;
   const androidPairUri = pairCode
     ? `argus://pair?code=${encodeURIComponent(pairCode)}&relay=${encodeURIComponent(relayUrl)}`
     : null;
@@ -445,20 +445,29 @@ export function ensureCapabilitiesFile(configPath: string, appView = false): { p
 export function grantPeerCapabilities(
   configPath: string,
   peerFingerprint: string,
-  options: { capabilities?: readonly DeviceCapability[]; appView?: boolean } = {},
+  options: { capabilities?: readonly DeviceCapability[]; appView?: boolean; replace?: boolean } = {},
 ): { peers: Record<string, DeviceCapability[]>; appView: boolean } {
   const current = ensureCapabilitiesFile(configPath, options.appView ?? false);
   const appView = options.appView ?? current.appView;
   const baseCaps = options.capabilities
     ? [...options.capabilities]
     : [...DEFAULT_PAIRED_CAPABILITIES, ...(appView ? APP_VIEW_CAPABILITIES : [])];
-  const merged = [...new Set([...(current.peers[peerFingerprint] ?? []), ...baseCaps])] as DeviceCapability[];
+  const prior = options.replace ? [] : (current.peers[peerFingerprint] ?? []);
+  const merged = [...new Set([...prior, ...baseCaps])];
   const next = CapabilitiesFileSchema.parse({
     peers: { ...current.peers, [peerFingerprint]: merged },
     appView,
   });
   writeJsonAtomicPrivate(configPath, next);
   return next;
+}
+
+/** Remove this grant only. Pairing keys may still be used by other AgentLink services. */
+export function revokePeerCapabilities(configPath: string, peerId: string): void {
+  const current = readCapabilitiesFile(configPath);
+  if (!Object.hasOwn(current.peers, peerId)) throw new Error("设备授权已变化，请刷新后重试");
+  delete current.peers[peerId];
+  writeJsonAtomicPrivate(configPath, current);
 }
 
 export function defaultCapabilitiesPath(agentlinkHome: string): string {

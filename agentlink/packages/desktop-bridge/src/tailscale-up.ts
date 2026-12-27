@@ -7,24 +7,26 @@
  * optionally runs confirm-verified one-shot pairing with automatic capability grant.
  *
  * Usage:
- *   bun run tailscale:up [--pair] [--direct-web] [--https-port 443] [--port 18943] [--app-view]
+ *   bun run tailscale:up [--pair] [--role viewer|controller] [--direct-web] [--https-port 443] [--port 18943] [--app-view]
  *   bun run tailscale:status [--json]
  *   bun run tailscale:down [--https-port 443]
  */
 
+import { existsSync } from "node:fs";
+import { join } from "node:path";
 import { b64decode } from "@agentlink/wire";
-import { WsConn, joinChan, runPair } from "../../daemon/src/client";
+import { WsConn, joinChan } from "../../daemon/src/client";
 import { configDir, listPeers } from "../../daemon/src/store";
 import { serveWatch } from "../../daemon/src/watcher/serve";
 import { DeviceRuntimeHub, type PeerDeviceEndpoint } from "./device-runtime";
 import { startDesktopServer, type RunningDesktopServer } from "./server";
+import { TailscalePairing, parsePairingRole, type PairingRole } from "./tailscale-pairing";
 import {
   buildTailscaleCollabSnippet,
   buildTailscaleUrls,
   defaultCapabilitiesPath,
   ensureCapabilitiesFile,
   ensureTailscaleServe,
-  grantPeerCapabilities,
   inspectTailscaleServe,
   inspectTailscaleStatus,
   readCapabilitiesFile,
@@ -40,6 +42,7 @@ export interface TailscaleUpOptions {
   httpsPort?: number;
   directWeb?: boolean;
   pair?: boolean;
+  role?: PairingRole;
   noPair?: boolean;
   appView?: boolean;
   noServe?: boolean;
@@ -80,6 +83,16 @@ function parsePort(raw: string | undefined, fallback: number, label: string): nu
   return parsed;
 }
 
+/** A clean source checkout has no browser bundles. Never write into custom asset directories. */
+export async function ensureTailscaleWeb(root = join(import.meta.dir, "../web")): Promise<void> {
+  const entries = ["app", "pairing"];
+  if (entries.every(name => existsSync(join(root, name + ".js")))) return;
+  const build = await Bun.build({
+    entrypoints: entries.map(name => join(root, name + ".ts")), outdir: root, target: "browser", minify: true,
+  });
+  if (!build.success) throw new Error("构建配对页面失败，请先执行 bun install --frozen-lockfile 和 bun run desktop:build");
+}
+
 export function formatTailscaleBanner(input: {
   urls: TailscaleUrls;
   localPort: number;
@@ -87,6 +100,8 @@ export function formatTailscaleBanner(input: {
   directWeb: boolean;
   ownerLogin: string | null;
   pairCode?: string;
+  role?: PairingRole;
+  manageUrl?: string;
   grantedPeerCount: number;
   selfHostName: string | null;
   selfDnsName: string | null;
@@ -106,14 +121,15 @@ export function formatTailscaleBanner(input: {
     lines.push(`  Web (直连模式) : ${input.urls.directWebUrl} (仅允许 Tailscale 账号 ${input.ownerLogin ?? "unknown"})`);
   }
   lines.push(`  中继地址 (WSS) : ${input.urls.relayUrl}`);
+  if (input.manageUrl) lines.push(`  本机配对管理（请勿分享）: ${input.manageUrl}`);
   if (input.pairCode && input.urls.androidPairUri) {
     lines.push("");
     lines.push("  --- 配对新设备（浏览器或 Android，5 分钟内有效）---");
     lines.push(`  配对码         : ${input.pairCode}`);
     lines.push(`  Android 链接   : ${input.urls.androidPairUri}`);
-    lines.push("  配对确认后会自动授予控制权限并即时上线，无需重启或手改 JSON。");
+    lines.push(input.role === "viewer" ? "  本次配对仅授予只读权限。" : "  本次配对将授予会话控制和审批权限。");
   } else {
-    lines.push(`  已授权配对设备 : ${input.grantedPeerCount} 台（新增设备可加 --pair）`);
+    lines.push(`  已授权配对设备 : ${input.grantedPeerCount} 台`);
   }
 
   const collabDevices = buildTailscaleCollabSnippet(
@@ -174,6 +190,7 @@ export async function startTailscaleSession(options: TailscaleUpOptions = {}): P
     tailscaleDirectWeb: directWeb,
     tailscaleOwnerLogin: directWeb ? ownerLogin : null,
     embedRelay: true,
+    localPairing: () => pairing,
     disableTelegram: options.disableTelegram === true,
   });
 
@@ -205,16 +222,21 @@ export async function startTailscaleSession(options: TailscaleUpOptions = {}): P
   });
 
   let shuttingDown = false;
-  const activePeers = new Set<string>();
-  const activeStops = new Map<string, () => void>();
-  const activeConns = new Map<string, WsConn>();
+  const activePeers = new Map<string, AbortController>();
+  const detachPeer = (peerId: string) => {
+    activePeers.get(peerId)?.abort();
+    activePeers.delete(peerId);
+    void hub.closePeer(peerId).catch(() => {});
+  };
 
   const attachPeer = (peerId: string): void => {
     if (shuttingDown || activePeers.has(peerId)) return;
-    activePeers.add(peerId);
+    const controller = new AbortController();
+    activePeers.set(peerId, controller);
+    const { signal } = controller;
     void (async () => {
       let backoffMs = 1_000;
-      while (!shuttingDown && activePeers.has(peerId)) {
+      while (!signal.aborted) {
         const peer = listPeers()[peerId];
         if (!peer) {
           activePeers.delete(peerId);
@@ -223,11 +245,18 @@ export async function startTailscaleSession(options: TailscaleUpOptions = {}): P
         let conn: WsConn | undefined;
         let watcherStop: (() => void) | undefined;
         let endpoint: PeerDeviceEndpoint | undefined;
+        const stop = () => {
+          watcherStop?.();
+          watcherStop = undefined;
+          conn?.close();
+        };
+        signal.addEventListener("abort", stop, { once: true });
         try {
           endpoint = hub.forPeer(peerId);
           conn = await WsConn.connect(localRelayUrl);
-          activeConns.set(peerId, conn);
+          if (signal.aborted) return;
           const chan = await joinChan(conn, b64decode(peer.longTermKey));
+          if (signal.aborted) return;
           backoffMs = 1_000;
           console.log(`[tailscale-hub] 已上线配对设备 ${peer.deviceName} [${peerId}]`);
           const closed = new Promise<void>((resolve) => {
@@ -243,21 +272,18 @@ export async function startTailscaleSession(options: TailscaleUpOptions = {}): P
             },
           });
           watcherStop = served.stop;
-          activeStops.set(peerId, served.stop);
-          await closed;
+          if (!signal.aborted && !conn.closed) await closed;
         } catch (error) {
-          if (!shuttingDown) {
+          if (!signal.aborted) {
             console.log(`[tailscale-hub] 对端 [${peerId}] 连接中断: ${error instanceof Error ? error.message : error}`);
           }
         } finally {
-          watcherStop?.();
-          activeStops.delete(peerId);
-          conn?.close();
-          activeConns.delete(peerId);
+          signal.removeEventListener("abort", stop);
+          stop();
           await endpoint?.disconnect().catch(() => {});
         }
-        if (!shuttingDown && activePeers.has(peerId)) {
-          await new Promise((resolve) => setTimeout(resolve, backoffMs));
+        if (!signal.aborted) {
+          await new Promise<void>((resolve) => setTimeout(resolve, backoffMs).unref());
           backoffMs = Math.min(backoffMs * 2, 15_000);
         }
       }
@@ -268,6 +294,11 @@ export async function startTailscaleSession(options: TailscaleUpOptions = {}): P
   for (const peerId of grantedIds) attachPeer(peerId);
 
   const shouldPair = options.noPair ? false : (options.pair === true || grantedIds.length === 0);
+  const role = options.role ?? "controller";
+  const pairing: TailscalePairing = new TailscalePairing({
+    dnsName, httpsPort, localRelayUrl, capabilitiesPath, appView, noPair: !!options.noPair,
+    maxRole: role, connected: id => hub.isConnected(id), attach: attachPeer, detach: detachPeer,
+  });
   const printBanner = (pairCode?: string) => {
     const withCodeUrls = buildTailscaleUrls(dnsName, httpsPort, pairCode);
     const lines = formatTailscaleBanner({
@@ -277,6 +308,8 @@ export async function startTailscaleSession(options: TailscaleUpOptions = {}): P
       directWeb,
       ownerLogin,
       pairCode,
+      role,
+      manageUrl: `http://127.0.0.1:${boundPort}/pairing/#${pairing.token}`,
       grantedPeerCount: grantedIds.length,
       selfHostName: status?.selfHostName ?? null,
       selfDnsName: dnsName,
@@ -288,24 +321,7 @@ export async function startTailscaleSession(options: TailscaleUpOptions = {}): P
   };
 
   if (shouldPair) {
-    void (async () => {
-      try {
-        const result = await runPair({
-          relayUrl: localRelayUrl,
-          serve: false,
-          quiet: true,
-          onCode: (code) => printBanner(code),
-        });
-        if (shuttingDown) return;
-        grantPeerCapabilities(capabilitiesPath, result.peerFingerprint, { appView });
-        attachPeer(result.peerFingerprint);
-        console.log(`✓ 配对并自动授权成功: ${result.peerDevice.name} [${result.peerFingerprint}]，现在即可直接控制本机！`);
-      } catch (error) {
-        if (!shuttingDown) {
-          console.log(`[tailscale-pair] 配对未完成: ${error instanceof Error ? error.message : error}（需要重新配对可重跑 --pair）`);
-        }
-      }
-    })();
+    pairing.invite(role, printBanner);
   } else {
     printBanner();
   }
@@ -315,11 +331,9 @@ export async function startTailscaleSession(options: TailscaleUpOptions = {}): P
     if (closed) return;
     closed = true;
     shuttingDown = true;
+    pairing.close();
+    for (const peer of activePeers.values()) peer.abort();
     activePeers.clear();
-    for (const stop of activeStops.values()) stop();
-    activeStops.clear();
-    for (const conn of activeConns.values()) conn.close();
-    activeConns.clear();
     await hub.close();
     await server.close();
     if (options.ephemeralServe && !options.noServe && serveConfiguredByUs) {
@@ -349,7 +363,8 @@ function usage(): void {
 
 常用选项:
   --pair                  启动并生成一个配对码（配对确认后自动授权并即时上线；无已授权设备时默认开启）
-  --no-pair               不生成配对码，仅服务已授权设备
+  --role viewer           本次启动只允许新增只读设备，保留已有授权（默认 controller）
+  --no-pair               禁止生成配对码，仅服务已授权设备
   --direct-web            允许本机所属 Tailscale 账号直接访问 https://<host>.ts.net/ 与跨机协作 MCP
   --port <18943>          本机回环端口（默认 18943）
   --https-port <443>      Tailscale Serve HTTPS 端口（默认 443；如 443 已被占用可改用 8443）
@@ -413,11 +428,14 @@ export async function runTailscaleCli(argv: string[]): Promise<void> {
 
   const port = parsePort(parseFlagValue(args, "--port"), Number(process.env.ARGUS_WEB_PORT ?? 18943), "--port");
   const httpsPort = parsePort(parseFlagValue(args, "--https-port"), 443, "--https-port");
+  const role = parsePairingRole(args);
+  if (!process.env.ARGUS_WEB_ASSETS) await ensureTailscaleWeb();
   const session = await startTailscaleSession({
     port,
     httpsPort,
     directWeb: args.includes("--direct-web"),
     pair: args.includes("--pair"),
+    role,
     noPair: args.includes("--no-pair"),
     appView: args.includes("--app-view"),
     noServe: args.includes("--no-serve"),

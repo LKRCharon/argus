@@ -69,6 +69,18 @@ test("ordinary and paired static pages return 200 with scoped relay CSP", async 
   }
 });
 
+test("the gateway never forwards local pairing pages or actions, even after login", async () => {
+  const { fetchGateway, login, received } = setup();
+  const cookie = (await login()).headers.get("set-cookie")!.split(";")[0];
+  for (const suffix of ["/pairing/", "/pairing/pairing.js", "/pairing/action"]) {
+    const res = await fetchGateway(`${base}/d/windows${suffix}`, {
+      method: suffix.endsWith("action") ? "POST" : "GET", headers: { Cookie: cookie, Origin: origin },
+    });
+    expect(res.status).toBe(403);
+  }
+  expect(received).toEqual([]);
+});
+
 test("all device HTTP/WS endpoints need login; Host and cross-site requests fail before reaching devices", async () => {
   const { fetchGateway, received } = setup();
   for (const path of ["/api/session", `${base}/d/windows/`, `${base}/d/windows/api/session`, `${base}/d/windows/api/events`, `${base}/d/windows/app.js`]) expect((await fetchGateway(path)).status).toBe(401);
