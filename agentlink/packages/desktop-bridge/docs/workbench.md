@@ -7,9 +7,59 @@ Open the full URL from your terminal on the same computer. Keep the URL private,
 the tab and stop the process with Ctrl+C when finished. The UI is in Chinese.
 The demo never contacts providers or starts coding agents.
 
+On macOS, install the Bun dependencies **before** building Argus. The app
+then bundles the UI and server, with Bun required at runtime. Select **API
+Workbench** in the menu bar. The private window owns its service and checks.
+Closing it stops both. The CLI also supports `argus workbench --demo` and
+`argus workbench --check`. A minimal keep-awake build can omit the bundle.
+
+The **CC Switch** button previews compatible API profiles from a read-only
+local SQLite connection. Select the profiles you want to copy. In **测速与切换**,
+measure catalog response times, select one standby of the same protocol and
+review the exact request destinations and file changes. Opt-in lasts only for
+this service session. Three consecutive transient failures plus a healthy
+standby trigger a single backed-up configuration change. Existing requests
+are never forwarded or replayed.
+
 ## 配置与恢复
 
 工作台只监听 `127.0.0.1` 的随机端口。终端链接携带本次运行的访问令牌，页面加载后移到当前标签页的会话存储。不要分享链接、转发此端口或将其接入 Tailscale Serve。手机接管在[原有授权通道](tailscale.md)进行。网页版规划和复核见[ChatGPT 接入](../../chatgpt/README.zh-CN.md)。
+
+### macOS 菜单栏
+
+使用 Bun 1.3.14，在仓库根目录运行以下命令。工作台会在签名前打入 App 的 Resources 目录。若构建时没有 Bun 或依赖，保活应用仍能单独构建，工作台入口会提示补齐依赖再构建。
+
+```sh
+(cd agentlink && bun install --frozen-lockfile)
+ARGUS_SIGN_ID=- ./scripts/build.sh
+./build/Argus.app/Contents/MacOS/Argus workbench --check
+open ./build/Argus.app
+```
+
+菜单栏选择「API 工作台」打开独立窗口。Argus 从已有的 AgentlinkBunPath 配置、`~/.bun/bin/bun` 或常用 Homebrew 路径查找 Bun。窗口关闭、App 退出或宿主管道断开后，服务和自动监测会停止。最小化窗口可继续监测。浏览器版由终端托管，关闭标签页不停止它，请用 Ctrl+C 退出。
+
+### 从 CC Switch 导入
+
+在「供应商」选择「从 CC Switch 导入」。默认读取 `~/.cc-switch/cc-switch.db`，使用其他目录时可在启动终端服务前设置 `ARGUS_CC_SWITCH_DB` 为数据库绝对路径。工作台用只读连接查询 providers 表。若数据库处于 WAL 模式，SQLite 可能需要同目录的共享内存和日志文件。无需粘贴密钥或上传数据库。
+
+预览按工具、模型和主机列出候选项。重复配置、无明确 API 凭据或地址的记录、仅登录的账号、格式不兼容的记录会跳过。确认时重新检查来源，再把勾选项写入本机密钥库。来源或工作台发生变化时需重新预览。导入不切换路由，不覆盖原生文件。范围仅含供应商配置，不迁移 OAuth、路由规则、用量历史、MCP、Skills 或提示词。格式参照 [CC Switch 的 providers 数据结构](https://github.com/farion1231/cc-switch/blob/02362c868a523ab7ddf09df0c0e8df419b28674d/src-tauri/src/database/dao/providers.rs)。
+
+### 测速与自动切换
+
+单项测速和批量测速都会先展示请求目的地。确认后，工作台只向相应供应商发送携带该配置密钥的 GET 请求，禁止跟随重定向。测速结果是取回和读取模型列表的耗时，无法推断实际生成速度。目标模型出现在返回列表中也不能保证真实推理成功。只在你信任的端点启用。手动测速不计入连续故障次数。
+
+| 协议 | 目录请求 | 认证 |
+| --- | --- | --- |
+| Responses / Chat Completions | 配置的 API 基地址加 `/models` | Bearer |
+| Anthropic Messages | `/v1/models`，避免重复 v1 | x-api-key 或配置的 Bearer |
+| Gemini | `/v1beta/models` | x-goog-api-key |
+
+在「测速与切换」选择已关联的工具，再指定一个同协议备用配置。逐一核对两端地址、模型、原生文件和潜在费用，确认后立即检查一次，之后每轮结束约 60 秒再检查。自动监测不会跨服务重启保留。
+
+- 主用连续 3 次超时、连接失败、HTTP 429 或 5xx，并且备用在同轮返回了目标模型，才按预览自动备份并写入一次。单次超时为 6.5 秒。鉴权失败、重定向、格式不支持、模型未列出都不计为可切换的故障。
+- 备用目录未列出目标模型时保留主用。未遍历分页，列表不全时也不会冒险切换。网络恢复后不会自动切回。原工具可能需要重启，DSH 可能需要重新选中模型。当前请求和已有对话不会被转发。
+- 可随时停止监测。工作台配置版本或主用供应商改变后规则会暂停。提交时如果原生内容偏离预览，工作台拒绝覆盖。一次切换后监测结束，可在历史中回滚。需要继续监测时重新启用。
+- 只在 `bun run workbench:demo` 的隔离环境提供「模拟故障」，可立即演练三次 503 和完整回滚，不调用供应商。
 
 ### 供应商
 

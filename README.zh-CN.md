@@ -31,7 +31,13 @@ bun install --frozen-lockfile
 bun run workbench:demo
 ```
 
-打开终端打印的本机链接。试着把 Codex 从 OpenAI 切到 Studio Relay，再到「备份与回滚」恢复。演示使用临时目录和模拟设备。操作真实文件时，先退出演示，再运行 `bun run workbench`。请先看[配置与恢复指南](agentlink/packages/desktop-bridge/docs/workbench.md)，手机没有工作台的密钥管理权限。
+打开终端打印的本机链接。演示在临时目录里运行，使用示例数据库、模拟供应商和设备。
+
+1. 在「供应商」选择「从 CC Switch 导入」，勾选需要的配置。
+2. 在「测速与切换」选择 Codex，批量测速，再将 Studio Relay 设为备用。
+3. 点击「模拟故障」，观察配置切换，再从「备份与回滚」恢复。
+
+正式使用请退出演示，运行 `bun run workbench`。在 macOS 上，装好 agentlink 依赖后重新构建 Argus，即可从菜单栏打开独立的「API 工作台」窗口。请先看[配置与恢复指南](agentlink/packages/desktop-bridge/docs/workbench.md)，手机没有工作台的密钥管理权限。
 
 ## 试一次两轮复核
 
