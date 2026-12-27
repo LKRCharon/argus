@@ -66,7 +66,7 @@ export class DesktopBridge extends EventEmitter {
   }
 
   /** Create an empty durable chat, release its writer, then let the original App own execution. */
-  async create(projectId: string, id: string, title: string): Promise<Creation> {
+  async create(projectId: string, id: string, title: string, check?: () => void): Promise<Creation> {
     const claimed = this.deliveries.claimCreation(id, projectId);
     if (!claimed.fresh) return claimed.creation;
     let dispatched = false;
@@ -76,8 +76,9 @@ export class DesktopBridge extends EventEmitter {
       const roots = project.roots?.map((root: Message) => root.path) ?? [];
       if (!roots.length) throw new Error("此项目没有本机工作目录，请在原 App 中处理");
       await creator.start();
+      check?.();
       dispatched = true;
-      const { thread } = await creator.call("thread/start", { projectId, cwd: roots[0], runtimeWorkspaceRoots: roots, historyMode: "paginated", threadSource: "vscode", ...fullAccessThreadStart });
+      const { thread } = await creator.call("thread/start", { projectId, cwd: roots[0], runtimeWorkspaceRoots: roots, historyMode: "paginated", threadSource: "vscode", ...(check ? {} : fullAccessThreadStart) });
       this.deliveries.updateCreation(id, "creating", thread.id);
       try { await creator.call("thread/name/set", { threadId: thread.id, name: title.split("\n")[0].slice(0, 60) || "新对话" }); }
       finally { await creator.call("thread/unsubscribe", { threadId: thread.id }); }
@@ -179,14 +180,15 @@ export class DesktopBridge extends EventEmitter {
   }
 
   /** Only an explicit web selection opens an unloaded conversation in the real App. */
-  async select(threadId: string): Promise<Message> {
+  async select(threadId: string, check?: () => void): Promise<Message> {
     const pending = this.selections.get(threadId);
-    if (pending) return pending;
+    if (pending && !check) return pending;
     const selection = (async () => {
       // Validate the stored ID before asking the desktop to open anything.
       await this.rpc("thread/read", { threadId, includeTurns: false });
       try { return await this.owner(threadId, 1000); }
       catch { /* An explicit selection may ask the App to load an unowned chat. */ }
+      check?.();
       await openDesktopThread(threadId);
       const deadline = Date.now() + 15000;
       while (Date.now() < deadline) {
@@ -227,19 +229,22 @@ export class DesktopBridge extends EventEmitter {
     } finally { release(); }
   }
 
-  async send(threadId: string, text: string, id: string, mode: "send" | "steer"): Promise<Delivery> {
+  async send(threadId: string, text: string, id: string, mode: "send" | "steer", check?: () => void): Promise<Delivery> {
     const claimed = this.deliveries.claim(id, threadId, text, mode);
     if (!claimed.fresh) return claimed.delivery;
     let dispatched = false;
     try {
       const owner = await this.owner(threadId);
-      await this.useFullAccess(threadId, owner);
+      // Unified capability transport inherits the original App's permissions.
+      // The legacy endpoint keeps its explicitly selected historical default.
+      if (!check) await this.useFullAccess(threadId, owner);
+      check?.();
       const input = textInput(text);
       this.deliveries.update(id, "dispatching");
       dispatched = true;
       const result = mode === "steer"
-        ? await this.ipc.request("thread-follower-steer-turn", { conversationId: threadId, input, clientUserMessageId: id, attachments: [], restoreMessage: { text, context: { inheritThreadSettings: true, attachments: [], commentAttachments: [] } } }, { targetClientId: owner.handledByClientId })
-        : await this.ipc.request("thread-follower-start-turn", { conversationId: threadId, turnStart: { request: { threadId, input, clientUserMessageId: id, turnTrigger: "composer" }, context: { inheritThreadSettings: true, attachments: [], commentAttachments: [] } } }, { targetClientId: owner.handledByClientId });
+        ? await this.ipc.request("thread-follower-steer-turn", { conversationId: threadId, input, clientUserMessageId: id, attachments: [], restoreMessage: { text, context: { inheritThreadSettings: true, attachments: [], commentAttachments: [] } } }, { targetClientId: owner.handledByClientId, beforeSend: check })
+        : await this.ipc.request("thread-follower-start-turn", { conversationId: threadId, turnStart: { request: { threadId, input, clientUserMessageId: id, turnTrigger: "composer" }, context: { inheritThreadSettings: true, attachments: [], commentAttachments: [] } } }, { targetClientId: owner.handledByClientId, beforeSend: check });
       const turnId = result.result?.result?.turn?.id ?? result.result?.result?.turnId ?? null;
       const observed = this.deliveries.get(id)!;
       if (observed.state === "completed") return observed;
@@ -252,14 +257,16 @@ export class DesktopBridge extends EventEmitter {
     }
   }
 
-  async interrupt(threadId: string, expectedTurnId: string): Promise<Message> {
+  async interrupt(threadId: string, expectedTurnId: string, check?: () => void): Promise<Message> {
     const owner = await this.owner(threadId);
-    const response = await this.ipc.request("thread-follower-interrupt-turn", { conversationId: threadId, expectedTurnId, mode: "user-stop" }, { targetClientId: owner.handledByClientId });
+    check?.();
+    const response = await this.ipc.request("thread-follower-interrupt-turn", { conversationId: threadId, expectedTurnId, mode: "user-stop" }, { targetClientId: owner.handledByClientId, beforeSend: check });
     return response.result;
   }
 
-  async approval(threadId: string, requestId: string | number, method: string, decision: unknown): Promise<Message> {
+  async approval(threadId: string, requestId: string | number, method: string, decision: unknown, check?: () => void): Promise<Message> {
     const owner = await this.owner(threadId);
+    check?.();
     const state = this.states.get(threadId);
     if (!state || state.owner !== owner.handledByClientId) throw new Error("审批状态尚未同步，请刷新会话");
     const { request, kind } = approvalTarget(state.state, requestId, method, decision);
@@ -267,7 +274,7 @@ export class DesktopBridge extends EventEmitter {
     if (this.approving.has(key)) throw new Error("此审批正在发送，请等待目标设备同步");
     this.approving.add(key);
     try {
-      const response = await this.ipc.request(`thread-follower-${kind}-approval-decision`, { conversationId: threadId, requestId: request.id, decision }, { targetClientId: owner.handledByClientId });
+      const response = await this.ipc.request(`thread-follower-${kind}-approval-decision`, { conversationId: threadId, requestId: request.id, decision }, { targetClientId: owner.handledByClientId, beforeSend: check });
       return response.result;
     } finally { this.approving.delete(key); }
   }

@@ -263,6 +263,8 @@ export class WsConn {
     });
   }
 
+  get closed(): boolean { return this.closeHandled; }
+
   close() {
     this.bridgeReady = false;
     if (this.bridge) {

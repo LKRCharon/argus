@@ -25,6 +25,19 @@ final class FrameOutput: NSObject, SCStreamOutput, SCStreamDelegate {
 private let targetBundle = "com.openai.codex"
 private let servicePort: UInt16 = 18942
 
+// Some Electron windows do not expose AXWindowNumber. Resolve the optional
+// system SPI at runtime and accept only an exact CGWindowID from the AX object.
+private func focusedWindowID(_ window: AXUIElement) -> CGWindowID? {
+    var number: CFTypeRef?
+    if AXUIElementCopyAttributeValue(window, "AXWindowNumber" as CFString, &number) == .success,
+       let id = number as? NSNumber, id.uint32Value != 0 { return id.uint32Value }
+    typealias Resolver = @convention(c) (AXUIElement, UnsafeMutablePointer<CGWindowID>) -> AXError
+    guard let symbol = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "_AXUIElementGetWindow") else { return nil }
+    var id: CGWindowID = 0
+    guard unsafeBitCast(symbol, to: Resolver.self)(window, &id) == .success, id != 0 else { return nil }
+    return id
+}
+
 struct ViewFailure: Error { let message: String }
 struct HTTPRequest {
     let method: String
@@ -57,9 +70,14 @@ final class AppView: NSObject, NSApplicationDelegate {
     private var streamOutput: FrameOutput?
     private var streamWindowID: CGWindowID?
     private var streamWindowSize = CGSize.zero
+    private var streamGeneration = -1
     private var lastFrameDemand = Date.distantPast
     private var menuTimer: Timer?
     private var pointer = CGPoint.zero
+    private var windowGeneration = 0
+    private var pressedButtons: [Int: (pid_t, CGPoint)] = [:]
+    private var inputDeadline = Date.distantPast
+    private var inputWatchdog: Timer?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
@@ -76,6 +94,12 @@ final class AppView: NSObject, NSApplicationDelegate {
         do { try startServer() } catch { lastError = "本机服务启动失败：\(error)"; showSetup() }
         if !CGPreflightScreenCaptureAccess() || !AXIsProcessTrusted() { showSetup() }
         Task { await captureLoop() }
+        inputWatchdog = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { [weak self] _ in
+            Task { @MainActor in
+                guard let self = self, Date() >= self.inputDeadline else { return }
+                self.releaseButtons()
+            }
+        }
     }
 
     @objc private func quitApp() { NSApplication.shared.terminate(nil) }
@@ -133,7 +157,7 @@ final class AppView: NSObject, NSApplicationDelegate {
         let content = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: false)
         windows = content.windows.filter { $0.owningApplication?.bundleIdentifier == targetBundle && $0.frame.width >= 220 && $0.frame.height >= 140 && $0.windowLayer == 0 }
         if let current = selected, let updated = windows.first(where: { $0.windowID == current.windowID }) { selected = updated }
-        else { selected = windows.sorted { $0.frame.width * $0.frame.height > $1.frame.width * $1.frame.height }.first }
+        else { releaseButtons(); windowGeneration += 1; jpeg = nil; selected = windows.sorted { $0.frame.width * $0.frame.height > $1.frame.width * $1.frame.height }.first }
         lastRefresh = Date()
     }
 
@@ -145,7 +169,7 @@ final class AppView: NSObject, NSApplicationDelegate {
                 do {
                     if Date().timeIntervalSince(lastRefresh) > 2 || selected == nil { try await refreshWindows() }
                     if let window = selected {
-                        if captureStream == nil || streamWindowID != window.windowID || streamWindowSize != window.frame.size {
+                        if captureStream == nil || streamWindowID != window.windowID || streamWindowSize != window.frame.size || streamGeneration != windowGeneration {
                             if let previous = captureStream { try? await previous.stopCapture() }
                             captureAttempts += 1
                             captureStage = "starting-stream"
@@ -159,9 +183,11 @@ final class AppView: NSObject, NSApplicationDelegate {
                             config.includeChildWindows = true
                             config.minimumFrameInterval = CMTime(value: 1, timescale: 4)
                             config.queueDepth = 3
+                            let generation = windowGeneration
                             let output = FrameOutput(onFrame: { [weak self] data, width, height in
                                 Task { @MainActor in
                                     guard let self = self else { return }
+                                    guard self.selected?.windowID == window.windowID, self.windowGeneration == generation else { return }
                                     self.jpeg = data
                                     self.captureWidth = width; self.captureHeight = height
                                     self.frameCount += 1; self.lastError = ""; self.captureStage = "streaming"
@@ -174,6 +200,7 @@ final class AppView: NSObject, NSApplicationDelegate {
                             try stream.addStreamOutput(output, type: .screen, sampleHandlerQueue: DispatchQueue(label: "codes.limen.argus-app-view.frames"))
                             streamOutput = output; captureStream = stream
                             streamWindowID = window.windowID; streamWindowSize = window.frame.size
+                            streamGeneration = generation
                             try await stream.startCapture()
                             if frameCount == 0 { captureStage = "waiting-frame" }
                         }
@@ -255,11 +282,14 @@ final class AppView: NSObject, NSApplicationDelegate {
             guard request.headers["origin"] == "http://" + host, request.headers["x-argus-token"] == csrf, request.headers["content-type"]?.hasPrefix("application/json") == true else { reply(connection, status: 403, text: "request verification failed"); return }
             guard let payload = try? JSONSerialization.jsonObject(with: request.body) as? [String: Any] else { reply(connection, status: 400, text: "invalid JSON"); return }
             do {
+                try validateInputContext(payload)
                 switch request.path {
                 case "/api/select":
                     try await refreshWindows()
                     guard let id = payload["windowId"] as? UInt32, let window = windows.first(where: { $0.windowID == id }) else { throw ViewFailure(message: "请重新选择 ChatGPT 窗口") }
-                    selected = window; jpeg = nil
+                    try validateInputContext(payload)
+                    releaseButtons(); windowGeneration += 1; selected = window; jpeg = nil
+                case "/api/release": releaseButtons()
                 case "/api/input": try await input(payload)
                 case "/api/permission":
                     if payload["kind"] as? String == "screen" { requestScreen() }
@@ -276,7 +306,7 @@ final class AppView: NSObject, NSApplicationDelegate {
         switch request.path {
         case "/api/session": replyJSON(connection, ["token": csrf])
         case "/api/status":
-            replyJSON(connection, ["service": "argus-app-view", "version": "0.1.0", "screenRecording": CGPreflightScreenCaptureAccess(), "accessibility": AXIsProcessTrusted(), "appRunning": !NSRunningApplication.runningApplications(withBundleIdentifier: targetBundle).isEmpty, "selectedWindowId": selected?.windowID as Any? ?? NSNull(), "frameWidth": captureWidth, "frameHeight": captureHeight, "frameCount": frameCount, "error": lastError, "captureLoopActive": activeCapture, "captureStage": captureStage, "captureAttempts": captureAttempts, "viewers": subscribers.count])
+            replyJSON(connection, ["service": "argus-app-view", "version": "0.1.0", "unifiedProtocol": 1, "windowGeneration": windowGeneration, "screenRecording": CGPreflightScreenCaptureAccess(), "accessibility": AXIsProcessTrusted(), "appRunning": !NSRunningApplication.runningApplications(withBundleIdentifier: targetBundle).isEmpty, "selectedWindowId": selected?.windowID as Any? ?? NSNull(), "frameWidth": captureWidth, "frameHeight": captureHeight, "frameCount": frameCount, "error": lastError, "captureLoopActive": activeCapture, "captureStage": captureStage, "captureAttempts": captureAttempts, "viewers": subscribers.count])
         case "/api/windows":
             do { try await refreshWindows(); replyJSON(connection, ["windows": windows.map { ["id": $0.windowID, "title": $0.title ?? "ChatGPT", "width": $0.frame.width, "height": $0.frame.height] }]) }
             catch { replyJSON(connection, ["windows": [], "error": (error as? ViewFailure)?.message ?? String(describing: error)]) }
@@ -294,7 +324,14 @@ final class AppView: NSObject, NSApplicationDelegate {
                 }
             })
         case "/frame.jpg":
+            if let expected = request.headers["x-argus-window"] {
+                guard UInt32(expected) == selected?.windowID, Int(request.headers["x-argus-generation"] ?? "") == windowGeneration else { reply(connection, status: 409, text: "window changed"); return }
+            }
             lastFrameDemand = Date()
+            if request.headers["x-argus-frame-budget"] == "140000", let jpeg = jpeg {
+                guard let bounded = boundedFrame(jpeg) else { reply(connection, status: 413, text: "frame cannot fit device budget"); return }
+                reply(connection, status: 200, type: "image/jpeg", data: bounded); return
+            }
             if let jpeg = jpeg { reply(connection, status: 200, type: "image/jpeg", data: jpeg) } else { reply(connection, status: 409, text: "frame unavailable") }
         case "/", "/app.js", "/style.css":
             let name = request.path == "/" ? "index.html" : String(request.path.dropFirst())
@@ -312,14 +349,58 @@ final class AppView: NSObject, NSApplicationDelegate {
         app.activate(options: [])
     }
 
+    private func boundedFrame(_ data: Data) -> Data? {
+        if data.count <= 140000 { return data }
+        guard let bitmap = NSBitmapImageRep(data: data), let original = bitmap.cgImage else { return nil }
+        // Demand-only fallback: the existing 4fps stream and queueDepth stay intact.
+        for width in [1280, 960, 640] {
+            let scale = min(1, Double(width) / Double(original.width))
+            let w = max(1, Int(Double(original.width) * scale)), h = max(1, Int(Double(original.height) * scale))
+            guard let context = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { continue }
+            context.interpolationQuality = .medium
+            context.draw(original, in: CGRect(x: 0, y: 0, width: w, height: h))
+            if let image = context.makeImage(), let encoded = NSBitmapImageRep(cgImage: image).representation(using: .jpeg, properties: [.compressionFactor: 0.65]), encoded.count <= 140000 { return encoded }
+        }
+        return nil
+    }
+
+    private func validateInputContext(_ payload: [String: Any]) throws {
+        if let deadline = payload["deadlineAt"] as? Double {
+            let now = Date().timeIntervalSince1970 * 1000
+            guard deadline.isFinite, deadline > now, deadline <= now + 30000 else { throw ViewFailure(message: "输入已过期") }
+        }
+        if let expected = payload["expectedWindowId"] as? UInt32 {
+            guard selected?.windowID == expected, payload["expectedGeneration"] as? Int == windowGeneration else { throw ViewFailure(message: "窗口代次已改变") }
+        }
+    }
+
+    private func releaseButtons() {
+        for (button, target) in pressedButtons {
+            let event = CGEvent(mouseEventSource: nil, mouseType: button == 2 ? .rightMouseUp : .leftMouseUp, mouseCursorPosition: target.1, mouseButton: button == 2 ? .right : .left)
+            event?.postToPid(target.0)
+        }
+        pressedButtons.removeAll()
+    }
+
     private func input(_ payload: [String: Any]) async throws {
         guard AXIsProcessTrusted() else { throw ViewFailure(message: "请先在 Mac 允许辅助功能") }
         guard CGPreflightScreenCaptureAccess() else { throw ViewFailure(message: "请先在 Mac 允许屏幕录制") }
         if Date().timeIntervalSince(lastRefresh) > 1 { try await refreshWindows() }
+        try validateInputContext(payload)
         guard let window = selected, let app = window.owningApplication, app.bundleIdentifier == targetBundle,
               let running = NSRunningApplication(processIdentifier: app.processID), running.bundleIdentifier == targetBundle else { throw ViewFailure(message: "ChatGPT 窗口已关闭，请重新选择") }
         guard let kind = payload["kind"] as? String else { throw ViewFailure(message: "缺少输入类型") }
-        try activateTarget()
+        // A PID does not identify a window. Refuse keyboard input unless AX
+        // can positively identify the leased window as the current focus.
+        if ["key", "text", "mouse", "scroll"].contains(kind) {
+            guard NSWorkspace.shared.frontmostApplication?.processIdentifier == app.processID else { throw ViewFailure(message: "目标窗口不在前台，请先在本机聚焦") }
+            let application = AXUIElementCreateApplication(app.processID)
+            var focused: CFTypeRef?
+            guard AXUIElementCopyAttributeValue(application, kAXFocusedWindowAttribute as CFString, &focused) == .success,
+                  let focused = focused, CFGetTypeID(focused) == AXUIElementGetTypeID() else { throw ViewFailure(message: "无法确认目标窗口焦点，已拒绝输入") }
+            let focusedWindow = unsafeBitCast(focused, to: AXUIElement.self)
+            guard focusedWindowID(focusedWindow) == window.windowID else { throw ViewFailure(message: "焦点窗口与租约不一致，已拒绝输入") }
+        }
         let source = CGEventSource(stateID: .hidSystemState)
         func post(_ event: CGEvent?) { event?.postToPid(app.processID) }
         var flags: CGEventFlags = []
@@ -330,6 +411,29 @@ final class AppView: NSObject, NSApplicationDelegate {
         if kind == "mouse" || kind == "scroll" {
             guard let x = payload["x"] as? Double, let y = payload["y"] as? Double, x.isFinite, y.isFinite, (0...1).contains(x), (0...1).contains(y) else { throw ViewFailure(message: "鼠标坐标无效") }
             pointer = CGPoint(x: window.frame.minX + x * window.frame.width, y: window.frame.minY + y * window.frame.height)
+            // PID-directed events still use global coordinates. Reject any
+            // overlapping window (including another window of the same PID).
+            let targetIsFrontmost = { () -> Bool in
+                guard let visible = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else { return false }
+                // Walk front to back; unknown window metadata must not be skipped.
+                for entry in visible {
+                    guard let bounds = entry[kCGWindowBounds as String] as? [String: Any],
+                          let rect = CGRect(dictionaryRepresentation: bounds as CFDictionary),
+                          rect.origin.x.isFinite, rect.origin.y.isFinite,
+                          rect.size.width.isFinite, rect.size.height.isFinite,
+                          rect.size.width >= 0, rect.size.height >= 0,
+                          let alpha = entry[kCGWindowAlpha as String] as? Double,
+                          alpha.isFinite, (0...1).contains(alpha) else { return false }
+                    if rect.contains(pointer) && alpha > 0 {
+                        return (entry[kCGWindowNumber as String] as? NSNumber)?.uint32Value == window.windowID
+                    }
+                }
+                return false
+            }()
+            guard targetIsFrontmost else {
+                releaseButtons()
+                throw ViewFailure(message: "目标位置被其他窗口遮挡或无法确认，已拒绝输入")
+            }
         }
         switch kind {
         case "mouse":
@@ -345,6 +449,11 @@ final class AppView: NSObject, NSApplicationDelegate {
             event?.flags = flags
             if let count = payload["clickCount"] as? Int { event?.setIntegerValueField(.mouseEventClickState, value: Int64(min(3, max(1, count)))) }
             post(event)
+            let buttonId = right ? 2 : 0
+            if phase == "down" || phase == "drag" {
+                pressedButtons[buttonId] = (app.processID, pointer)
+                inputDeadline = Date().addingTimeInterval(2)
+            } else { pressedButtons.removeValue(forKey: buttonId) }
         case "scroll":
             let dx = min(1200, max(-1200, payload["dx"] as? Double ?? 0))
             let dy = min(1200, max(-1200, payload["dy"] as? Double ?? 0))

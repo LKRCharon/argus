@@ -58,6 +58,17 @@ test("OJ password verification rejects wrong or unlisted accounts; expiry and ve
   expect(() => auth.resolve(second.token)).toThrow();
 });
 
+test("ordinary and paired static pages return 200 with scoped relay CSP", async () => {
+  const { fetchGateway, login } = setup();
+  const cookie = (await login()).headers.get("set-cookie")!.split(";")[0];
+  for (const suffix of ["/", "/?transport=paired", "/app.js", "/style.css"]) {
+    const response = await fetchGateway(`${base}/d/windows${suffix}`, { headers: { Cookie: cookie } });
+    expect(response.status).toBe(200);
+    expect(await response.text()).toContain("fixture");
+    expect(response.headers.get("content-security-policy")!.includes("connect-src 'self' wss:")).toBe(suffix === "/?transport=paired");
+  }
+});
+
 test("all device HTTP/WS endpoints need login; Host and cross-site requests fail before reaching devices", async () => {
   const { fetchGateway, received } = setup();
   for (const path of ["/api/session", `${base}/d/windows/`, `${base}/d/windows/api/session`, `${base}/d/windows/api/events`, `${base}/d/windows/app.js`]) expect((await fetchGateway(path)).status).toBe(401);

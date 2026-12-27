@@ -84,7 +84,7 @@ const server = Bun.serve<Client>({
       const assets: Record<string, string> = { "/": "index.html", "/app.js": "app.js", "/style.css": "style.css" };
       if (assets[path]) {
         const file = Bun.file(join(webRoot, assets[path]));
-        if (await file.exists()) return new Response(file, { headers: responseHeaders });
+        if (await file.exists()) return new Response(file, { headers: path === "/" && url.searchParams.get("transport") === "paired" ? { ...responseHeaders, "Content-Security-Policy": responseHeaders["Content-Security-Policy"].replace("connect-src 'self'", "connect-src 'self' wss: ws://127.0.0.1:* ws://localhost:*") } : responseHeaders });
         return json({ error: "Run bun run desktop:build first" }, 503);
       }
       return json({ error: "Not found" }, 404);

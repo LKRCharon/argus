@@ -169,3 +169,7 @@ svg { display: block; width: 16px; height: 16px; stroke-width: 1.8; }
   .composer-settings.permissions-expanded span + span { max-width: 100%; padding-left: 0; border-left: 0; }
   .composer-actions .icon-button { width: 36px; height: 36px; }
 }
+dialog { max-width: min(900px, 92vw); max-height: 90vh; padding: 24px; border: 1px solid #888; border-radius: 16px; background: Canvas; color: CanvasText; }
+dialog form { display: grid; gap: 14px; }
+dialog input, dialog select, dialog button { font: inherit; padding: 8px; }
+dialog img { display: block; max-width: 100%; max-height: 65vh; touch-action: none; }

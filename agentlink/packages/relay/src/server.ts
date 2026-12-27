@@ -40,6 +40,7 @@ export function createRelayServer(port = 8787, hostname?: string) {
         const client = ws.data;
         console.info(`[agentlink-relay] ws open id=${client.id}`);
         client.close = (code = 1000, reason = "") => ws.close(code, reason);
+        client.bufferedAmount = () => ws.getBufferedAmount();
         client.send = (data) => {
           try {
             ws.send(data);

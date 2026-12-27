@@ -168,9 +168,10 @@ export class DesktopIpc extends EventEmitter {
     });
   }
 
-  async request(method: string, params: Message, options: { targetClientId?: string; hostId?: string; timeoutMs?: number } = {}): Promise<Message> {
+  async request(method: string, params: Message, options: { targetClientId?: string; hostId?: string; timeoutMs?: number; beforeSend?: () => void } = {}): Promise<Message> {
     if (!(method in versions)) throw new Error("Unsupported desktop operation");
     await this.ready();
+    options.beforeSend?.();
     const hostId = options.hostId && options.hostId !== "local" ? options.hostId : undefined;
     const version = versions[method] + (hostId && method.startsWith("thread-follower-") ? 1 : 0);
     return this.sendRequest(method, params, version, options.targetClientId, options.timeoutMs, hostId);

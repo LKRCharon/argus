@@ -95,7 +95,7 @@ export function createGateway(options: GatewayOptions) {
         if (request.method === "GET" && desktopFiles[upstream.pathname]) {
           const file = Bun.file(join(webAssets, desktopFiles[upstream.pathname]));
           if (!await file.exists()) return json({ error: "控制界面暂不可用" }, 503);
-          return new Response(file, { headers });
+          return new Response(file, { headers: upstream.pathname === "/" && url.searchParams.get("transport") === "paired" ? { ...headers, "Content-Security-Policy": headers["Content-Security-Policy"].replace("connect-src 'self'", "connect-src 'self' wss: ws://127.0.0.1:* ws://localhost:*") } : headers });
         }
         if (upstream.pathname === "/api/events") {
           if (!sameOrigin(request) || request.method !== "GET") return json({ error: "Origin rejected" }, 403);

@@ -1,5 +1,7 @@
 import { marked } from "marked";
 import DOMPurify from "dompurify";
+import { chooseDevice, type BrowserDevice } from "./device-client";
+import { openDeviceView } from "./device-view";
 import { ArrowUp, ChevronDown, ChevronRight, createElement, FolderOpen, LogOut, Menu, Monitor, RefreshCw, Search, Square, SquarePen, X } from "lucide";
 
 type Row = Record<string, any>;
@@ -12,6 +14,8 @@ for (const node of document.querySelectorAll<HTMLElement>("[data-icon]")) {
 const input = element<HTMLTextAreaElement>("input");
 const form = element<HTMLFormElement>("composer");
 let token = "", selected = "", socket: WebSocket | null = null, busy = false, canSend = false, running = false;
+let pairedDevice: BrowserDevice | undefined;
+const pairedMode = new URL(location.href).searchParams.get("transport") === "paired";
 let threadCursor: string | null = null, historyCursor: string | null = null, generation = 0;
 let threads: Row[] = [], turns = new Map<string, Row>(), activeTurn = "", reconnectTimer: number | undefined;
 let liveView: Row | null = null, liveRevision = -1;
@@ -19,7 +23,7 @@ let projects: Row[] = [], draftProject = "", desktopReady = false, listGeneratio
 const projectSelect = element<HTMLSelectElement>("project");
 const nodes = new Map<string, { element: HTMLElement; signature: string }>();
 const pendingApprovals = new Set<string>();
-const storageKey = "argus-desktop-web:" + (location.pathname === "/" ? "" : location.pathname + ":");
+let storageKey = "argus-desktop-web:" + (location.pathname === "/" ? "" : location.pathname + ":");
 const appBase = new URL("./", location.href);
 let deviceName = "目标设备", gateway: Row | null = null;
 let requestsSignature = "", renderFrame: number | undefined;
@@ -37,6 +41,7 @@ function setSidebar(open: boolean) {
 
 function notice(text = "") { element("notice").textContent = text; element("notice").hidden = !text; }
 async function api(path: string, body?: Row, retry = true): Promise<Row> {
+  if (pairedDevice) return pairedDevice.api(path, body);
   const response = await fetch(new URL(path.replace(/^\//, ""), appBase), body ? { method: "POST", headers: { "Content-Type": "application/json", "X-Argus-Token": token }, body: JSON.stringify(body) } : { cache: "no-store" });
   if (response.status === 403 && body && retry) { token = (await api("/api/session")).token; return api(path, body, false); }
   const result = await response.json();
@@ -123,8 +128,8 @@ function newChat(projectId = projectSelect.value) {
   element("workspace").title = project.roots.join(" · ");
   element("runtime").textContent = "草稿"; element("runtime").classList.remove("active"); element("empty").hidden = false;
   element("model").textContent = "项目默认模型";
-  element("permissions").textContent = "完全访问";
-  element("permissions").title = "发送默认：完全访问；审批由原 App 处理";
+  element("permissions").textContent = pairedMode ? "沿用原 App 权限" : "完全访问";
+  element("permissions").title = pairedMode ? "不自动修改原 App 权限" : "发送默认：完全访问；审批由原 App 处理";
   element("empty-title").textContent = "在 " + project.name + " 开始工作";
   element("empty-text").textContent = "执行设备：" + deviceName;
   input.value = localStorage.getItem(storageKey + "draft:" + currentSlot()) ?? "";
@@ -230,9 +235,9 @@ function renderLiveView() {
   const permissions = running ? view.currentPermissions : view.nextPermissions;
   const current = permissions?.fullAccess ? "完全访问" : permissions?.profile === ":workspace" || permissions?.sandbox === "workspaceWrite" ? "工作区权限" : permissions?.profile === ":read-only" || permissions?.sandbox === "readOnly" ? "只读" : "等待同步";
   const differs = running && current !== "完全访问";
-  element("permissions").textContent = differs ? `当前 ${current} · 发送 完全访问` : "完全访问";
+  element("permissions").textContent = pairedMode ? current : differs ? `当前 ${current} · 发送 完全访问` : "完全访问";
   document.querySelector(".composer-settings")?.classList.toggle("permissions-expanded", differs);
-  element("permissions").title = `${running ? "当前回合" : "当前设置"}：${current}；发送默认：完全访问`;
+  element("permissions").title = `${running ? "当前回合" : "当前设置"}：${current}；${pairedMode ? "沿用原 App 权限" : "发送默认：完全访问"}`;
   activeTurn = view.turns.filter((turn: Row) => turn.status === "inProgress").at(-1)?.id ?? "";
   element("runtime").textContent = running ? deviceName + " 正在执行" : "已同步";
   element("runtime").classList.toggle("active", running);
@@ -255,6 +260,20 @@ function applyViewPatch(patch: Row) {
 function connectStream(id: string, currentGeneration: number) {
   if (socket) { socket.onclose = null; socket.close(); }
   clearTimeout(reconnectTimer);
+  if (pairedDevice) {
+    socket = null;
+    const poll = async () => {
+      if (generation !== currentGeneration) return;
+      try {
+        const message = await pairedDevice!.call("desktop.snapshot", { threadId: id });
+        if (generation !== currentGeneration) return;
+        if (message?.type === "snapshot") { liveView = message.view; liveRevision = message.revision; scheduleRender(); }
+        connection(true);
+      } catch (error) { connection(false); notice((error as Error).message); }
+      if (generation === currentGeneration) reconnectTimer = window.setTimeout(poll, 1000);
+    };
+    void poll(); return;
+  }
   const eventsUrl = new URL("api/events", appBase); eventsUrl.protocol = location.protocol === "https:" ? "wss:" : "ws:";
   const ws = new WebSocket(eventsUrl); socket = ws;
   ws.onopen = () => ws.send(JSON.stringify({ type: "subscribe", threadId: id, token }));
@@ -371,6 +390,7 @@ compactLayout.addEventListener("change", () => setSidebar(false));
 setSidebar(false);
 setInterval(() => { if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ type: "ping" })); }, 20000);
 setInterval(() => {
+  if (pairedMode && !pairedDevice?.capabilities.includes("desktop.read")) return;
   if (!selected) void api("/api/status").then(status => connection(status.desktopConnected)).catch(() => connection(false));
 }, 5000);
 async function start() {
@@ -394,7 +414,22 @@ async function start() {
       element("logout").hidden = false;
       element("logout").onclick = () => { saveDraft(); void fetch(gateway!.logoutUrl, { method: "POST", headers: { "X-Argus-Session-Csrf": gateway!.csrf } }).then(response => { if (response.ok) location.assign("/login"); else notice("退出失败，请重试"); }).catch(() => notice("退出失败，请重试")); };
     }
-    element("window-link").hidden = Boolean(gateway) || session.platform !== "darwin";
+    element("window-link").hidden = pairedDevice ? !pairedDevice.capabilities.includes("view.read") : Boolean(gateway) || session.platform !== "darwin";
+    if (pairedDevice) {
+      deviceName = pairedDevice.name;
+      const canView = pairedDevice.capabilities.includes("view.read"), canControlView = pairedDevice.capabilities.includes("view.control");
+      element("window-link").textContent = canControlView ? "观看与控制窗口" : "只读观看当前窗口";
+      element("permissions").textContent = pairedDevice.capabilities.includes("desktop.control") ? "会话控制：沿用原 App 权限" : canView ? (canControlView ? "窗口观看与控制" : "窗口只读观看") : "未授予窗口观看权限";
+      element("window-link").onclick = event => { event.preventDefault(); void openDeviceView(pairedDevice!).catch(error => notice(error.message)); };
+      if (!pairedDevice.capabilities.includes("desktop.read")) {
+        for (const id of ["new-chat", "refresh", "search", "project"]) element<HTMLButtonElement | HTMLInputElement | HTMLSelectElement>(id).disabled = true;
+        canSend = false; controls();
+        connection(true, deviceName + " · 已配对连接");
+        element("empty-title").textContent = canView ? (canControlView ? "观看与控制窗口" : "只读观看当前窗口") : "未授予观看权限";
+        const hint = canView ? (canControlView ? "使用窗口入口观看或取得窗口控制权。" : "使用只读观看入口查看设备当前选中的窗口；无法切换窗口或输入。") : "此设备未授予会话读取或窗口观看权限。";
+        element("empty-text").textContent = hint; notice(hint); return;
+      }
+    }
     input.placeholder = "发送消息";
     await loadProjects(); await loadThreads();
     const status = await api("/api/status"); desktopReady = status.desktopConnected;
@@ -404,4 +439,6 @@ async function start() {
     else connection(desktopReady, desktopReady ? deviceName + " 已连接 · 选择会话" : "等待 " + deviceName + " App");
   } catch (error) { connection(false); notice((error as Error).message); setTimeout(start, 5000); }
 }
-void start();
+if (pairedMode) {
+  void chooseDevice().then(device => { pairedDevice = device; storageKey += device.fingerprint + ":"; device.onDisconnect = () => { connection(false); notice("设备已断开；刷新重新连接，未知结果请先查询记录。"); }; return start(); });
+} else void start();

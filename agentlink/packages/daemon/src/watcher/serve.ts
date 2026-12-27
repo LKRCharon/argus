@@ -11,6 +11,7 @@ import type { MeshTaskRequestPayload, SecureChannel } from "@agentlink/wire";
 import {
   b64decode,
   fingerprint,
+  frameDeviceReply,
   MeshArtifactRequestPayloadSchema,
   MeshRequestIdSchema,
   MeshResourceListRequestPayloadSchema,
@@ -33,6 +34,7 @@ import { listPeers, loadOrCreateIdentity } from "../store";
 import { createCloudSession, listSessions, startRemoteControl, startSession } from "../sessions";
 import { CodexAppServer } from "../codex-appserver";
 import { QoderAcp } from "../qoder-acp";
+import { createDeviceRuntime } from "../../../desktop-bridge/src/device-runtime";
 import type { MeshService } from "../mesh/service";
 import { createMeshServiceForPeer, loadMeshConfig, meshConfigPath } from "../mesh/config";
 import { MeshApprovalInbox } from "../mesh/approval-inbox";
@@ -47,6 +49,7 @@ import {
 } from "../mesh/watch-capabilities";
 
 interface ServeWatchOptions {
+  device?: { handle(payload: unknown): Promise<unknown>; disconnect?(): Promise<void>; close(): Promise<void> };
   hookPort?: number;
   mesh?: MeshService;
   meshStrict?: boolean;
@@ -67,14 +70,14 @@ export async function serveWatch(
   chan: SecureChannel,
   opts: ServeWatchOptions = {},
 ): Promise<{ hookServer: HookServer; watcher: TranscriptWatcher; codexWatcher: TranscriptWatcher; stop: () => void }> {
-  const sendPayload = async (payload: unknown): Promise<void> => {
-    conn.send({ op: "chan-data", data: { enc: await chan.seal(payload) } });
+  const sendPayload = async (payload: unknown, online = false): Promise<void> => {
+    conn.send({ op: "chan-data", ...(online ? { delivery: "online" } : {}), data: { enc: await chan.seal(payload) } });
   };
-  const meshModeEnabled = Boolean(opts.mesh) || opts.meshStrict === true;
+  const meshModeEnabled = Boolean(opts.mesh) || opts.meshStrict === true || Boolean(opts.device);
   const capabilities = meshWatchCapabilities(
     meshModeEnabled,
-    opts.meshLegacyControl === true,
-    opts.meshRemoteCodexControl === true,
+    !opts.device && opts.meshLegacyControl === true,
+    !opts.device && opts.meshRemoteCodexControl === true,
   );
   const legacyAgentBridgeEnabled = capabilities.legacyAgentBridge;
 
@@ -188,8 +191,8 @@ export async function serveWatch(
   // sends race and the phone receives streamed text out of order — the chain
   // used to cover only the transcript path.
   let sendChain: Promise<void> = Promise.resolve();
-  const enqueueSendAsync = (payload: unknown): Promise<void> => {
-    const next = sendChain.then(() => sendPayload(payload));
+  const enqueueSendAsync = (payload: unknown, online = false): Promise<void> => {
+    const next = sendChain.then(() => sendPayload(payload, online));
     sendChain = next
       .catch((err) => {
         console.log(`[watch] 推送失败: ${err instanceof Error ? err.message : err}`);
@@ -506,16 +509,18 @@ export async function serveWatch(
 
   // 接收循环：处理手机端回复
   const receiveLoop = (async () => {
-    for (;;) {
+    while (!stopped) {
       let msg;
       try {
-        msg = await conn.wait((m) => m.op === "chan-data", 24 * 3600_000);
+        msg = await conn.wait((m) => m.op === "chan-data" || m.op === "chan-peer-left", 24 * 3600_000);
       } catch {
+        if (stopped || conn.closed) break;
         // 24h idle timeout is normal for long watch runs — keep listening.
         // (This used to escape as an unhandled rejection and kill the loop:
         // approvals silently stopped working while events kept flowing.)
         continue;
       }
+      if (msg.op === "chan-peer-left") { await opts.device?.disconnect?.(); continue; }
       await (async () => {
       try {
         const openedPayload = await chan.open<{
@@ -533,6 +538,18 @@ export async function serveWatch(
           grant?: unknown;
           approval?: unknown;
         }>(msg.data?.enc);
+        if (openedPayload?.kind === "device-hello" || openedPayload?.kind === "device-request") {
+          if (opts.device) {
+            const response = await opts.device.handle(openedPayload);
+            try {
+              for (const frame of frameDeviceReply(response)) await enqueueSendAsync(frame, true);
+            } catch (error) {
+              const reply = response as { requestId?: string; session?: string };
+              await enqueueSendAsync({ kind: "device-reply", requestId: reply.requestId, session: reply.session, error: error instanceof Error ? error.message : "Reply unavailable" }, true);
+            }
+          }
+          return;
+        }
         const remoteCodexCommand = validateBoundedRemoteCodexCommand(openedPayload);
         const normalizedRemoteCodexCommand = remoteCodexCommand.status === "invalid"
           ? undefined
@@ -1100,6 +1117,7 @@ export async function serveWatch(
 
   const stop = () => {
     stopped = true;
+    void opts.device?.close();
     watcher.stop();
     codexWatcher.stop();
     hookServer.stop();
@@ -1170,7 +1188,10 @@ export async function runWatch(opts: { hookPort?: number } = {}): Promise<void> 
   const peers = Object.values(listPeers());
   if (peers.length === 0) throw new Error("尚未配对任何设备，请先运行 pair");
 
-  const peer = peers.sort((a, b) => b.pairedAt - a.pairedAt)[0];
+  const selectedPeer = process.env.AGENTLINK_PEER;
+  const peer = selectedPeer ? peers.find(peer => peer.fingerprint === selectedPeer) : peers.sort((a, b) => b.pairedAt - a.pairedAt)[0];
+  if (!peer) throw new Error("Requested paired device not found");
+  const device = createDeviceRuntime(peer.fingerprint);
   const conn = await WsConn.connect(process.env.AGENTLINK_RELAY ?? "ws://127.0.0.1:8787/ws");
   // Relay drop used to be invisible: no reconnect, stale channel-ready in the
   // menu bar, and every push turning into an unhandled rejection. Exit loudly
@@ -1178,7 +1199,7 @@ export async function runWatch(opts: { hookPort?: number } = {}): Promise<void> 
   conn.onClose = () => {
     process.stdout.write(JSON.stringify({ type: "status", connection: "disconnected" }) + "\n");
     console.log("[watch] relay 连接断开，退出");
-    process.exit(1);
+    void (device?.close() ?? Promise.resolve()).finally(() => process.exit(1));
   };
   const longTermKey = b64decode(peer.longTermKey);
   const chan = await joinChan(conn, longTermKey);
@@ -1206,6 +1227,7 @@ export async function runWatch(opts: { hookPort?: number } = {}): Promise<void> 
 
   const { stop } = await serveWatch(conn, chan, {
     ...opts,
+    device,
     mesh,
     meshStrict,
     meshLegacyControl,

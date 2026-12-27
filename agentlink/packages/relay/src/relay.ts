@@ -15,6 +15,7 @@ export interface Client {
   send: (data: string) => void;
   /** Filled by the Bun transport so a reconnect can replace its stale peer. */
   close?: (code?: number, reason?: string) => void;
+  bufferedAmount?: () => number;
 }
 
 interface PairRoom {
@@ -322,7 +323,7 @@ export class RelayCore {
     }
   }
 
-  private chanData(client: Client, msg: { data?: unknown }): void {
+  private chanData(client: Client, msg: { data?: unknown; delivery?: unknown }): void {
     const m = this.meta.get(client);
     if (!m?.token) return client.send(err("not-in-chan", "尚未加入通道"));
     const chan = this.chans.get(m.token);
@@ -332,6 +333,9 @@ export class RelayCore {
     }
     const others = chan.members.filter((c) => c !== client);
     if (others.length === 0) {
+      // Media and generation-bound control never enter the offline backlog.
+      // This is a transport hint only; endpoints still enforce auth/deadlines.
+      if (msg.delivery === "online") return;
       chan.buffer.push({ data: msg.data, ts: Date.now(), fromEndpoint: m.endpoint ?? "legacy:0" });
       this.counters.framesBuffered++;
       if (chan.buffer.length > this.opts.chanBufferCap) {
@@ -341,6 +345,7 @@ export class RelayCore {
       return;
     }
     for (const c of others) {
+      if (msg.delivery === "online" && (c.bufferedAmount?.() ?? 0) > 65536) continue;
       c.send(JSON.stringify({ op: "chan-data", data: msg.data }));
       this.counters.forwardedFrames++;
     }
