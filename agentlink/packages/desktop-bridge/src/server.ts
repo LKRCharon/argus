@@ -14,6 +14,7 @@ import {
   captureDirtyWorkspace,
 } from "./workspace-handoff";
 import { TelegramInteractiveBridge } from "./alert-hub";
+import { collectHostTelemetry } from "./telemetry";
 
 const port = Number(process.env.ARGUS_WEB_PORT ?? 18943);
 const version = "0.4.1";
@@ -168,6 +169,7 @@ const server = Bun.serve<Client>({
       if (path === "/api/session") return json({ token, version, transport: "desktop-ipc", platform: process.platform, sendingDefaults });
       if (path === "/api/status") return json({ service: "argus-desktop-web", version, platform: process.platform, desktopConnected: bridge.ipc.connected, observedBroadcastVersion: bridge.ipc.observedBroadcastVersion, release, sendingDefaults });
       if (path === "/api/probe") return json(await bridge.probeCompatibility());
+      if (path === "/api/telemetry") return json(await collectHostTelemetry(bridge));
       if (path === "/api/alerts") return json(bridge.alerts.list({ unresolvedOnly: url.searchParams.get("unresolved") === "1", limit: url.searchParams.has("limit") ? Number(url.searchParams.get("limit")) : undefined }));
       if (path === "/api/agents") return json({ agents: await bridge.agents.listAgents() });
       if (path === "/api/agents/sessions") return json({ sessions: await bridge.agents.listSessions({ agent: (url.searchParams.get("agent") as any) || undefined, limit: url.searchParams.has("limit") ? Number(url.searchParams.get("limit")) : undefined }) });

@@ -48,7 +48,7 @@ export function createGateway(options: GatewayOptions) {
   };
   const publicSession = (session: GatewaySession, device: GatewayDevice) => ({
     deviceId: device.id, devices: [...devices.values()].map(d => ({ id: d.id, name: d.name, url: `${options.basePath}/d/${d.id}/` })),
-    logoutUrl: `${options.basePath}/api/logout`, csrf: session.csrf,
+    logoutUrl: `${options.basePath}/api/logout`, fleetUrl: `${options.basePath}/api/fleet`, csrf: session.csrf,
   });
   let activeRequests = 0;
   const server = Bun.serve<Client>({
@@ -82,6 +82,23 @@ export function createGateway(options: GatewayOptions) {
           auth.revoke(session.id);
           for (const socket of clients) if (socket.data.sessionId === session.id) closeClient(socket.data, 1008, "Logged out");
           return json({ ok: true }, 200, { "Set-Cookie": `${COOKIE}=; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=0` });
+        }
+        if (path === `${options.basePath}/api/fleet` && request.method === "GET") {
+          const fleet = await Promise.all([...devices.values()].map(async d => {
+            try {
+              const [telemetryRes, alertsRes] = await Promise.all([
+                fetch(new URL("/api/telemetry", d.upstream), { signal: AbortSignal.timeout(5000) }),
+                fetch(new URL("/api/alerts?unresolved=1&limit=20", d.upstream), { signal: AbortSignal.timeout(5000) }),
+              ]);
+              const telemetry = telemetryRes.ok ? await telemetryRes.json() : null;
+              const alerts = alertsRes.ok ? await alertsRes.json() : null;
+              return { id: d.id, name: d.name, url: `${options.basePath}/d/${d.id}/`, online: Boolean(telemetry), telemetry, alerts };
+            } catch {
+              return { id: d.id, name: d.name, url: `${options.basePath}/d/${d.id}/`, online: false, telemetry: null, alerts: null };
+            }
+          }));
+          if (!auth.resolveId(session.id)) return json({ error: "请重新登录" }, 401);
+          return json({ collectedAt: new Date().toISOString(), devices: fleet });
         }
         const prefix = `${options.basePath}/d/`;
         if (!path.startsWith(prefix)) return json({ error: "Not found" }, 404);

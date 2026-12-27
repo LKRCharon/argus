@@ -91,6 +91,9 @@ export function createCollaborationMcpServer(client: CollaborationClient): McpSe
   server.registerTool("argus_alerts", {
     title: "Inspect device approvals and alerts", description: "查看所有已配置设备（或指定设备）的待处理审批、超时卡死任务与系统告警。", inputSchema: z.object({ deviceId: deviceId.optional(), unresolvedOnly: z.boolean().optional() }).strip(), annotations: readOnly,
   }, async ({ deviceId, unresolvedOnly }) => toolCall(() => client.listAlerts(deviceId, unresolvedOnly ?? true)));
+  server.registerTool("argus_fleet_status", {
+    title: "Cross-device fleet status and quota dashboard", description: "聚合查看所有设备的在线状态、Codex IPC 健康度、多 Agent 活跃数、Codex 额度快照、macOS 保活摘要与未处理告警数。", inputSchema: z.object({}).strip(), annotations: readOnly,
+  }, async () => toolCall(() => client.fleetStatus()));
   return server;
 }
 

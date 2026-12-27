@@ -418,4 +418,16 @@ export class CollaborationClient {
     const res = await this.request(this.device(deviceId), "/api/alerts/action", { actionId }, false, 20_000);
     return { deviceId, ...res };
   }
+
+  async fleetStatus(): Promise<JsonObject> {
+    const devices = await Promise.all([...this.devices.values()].map(async device => {
+      try {
+        const telemetry = await this.request(device, "/api/telemetry", undefined, false, 8_000);
+        return { id: device.id, name: device.name, online: true, telemetry };
+      } catch {
+        return { id: device.id, name: device.name, online: false, telemetry: null };
+      }
+    }));
+    return { collectedAt: new Date().toISOString(), devices };
+  }
 }

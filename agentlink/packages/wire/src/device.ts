@@ -19,6 +19,7 @@ export const deviceOperations = {
   "device.ping": empty,
   "desktop.status": empty,
   "desktop.probe": empty,
+  "desktop.telemetry": empty,
   "desktop.projects": empty,
   "desktop.threads": z.object({ cursor, projectId: uuid.nullable().optional() }).strict(),
   "desktop.history": z.object({ threadId: uuid, cursor }).strict(),

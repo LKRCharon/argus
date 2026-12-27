@@ -32,6 +32,7 @@
       <button id="menu" class="icon-button mobile-only" type="button" aria-label="显示会话列表" aria-controls="sidebar" aria-expanded="false" title="显示会话列表"><span data-icon="menu"></span></button>
       <div class="workspace-title"><h1 id="title">选择一个会话</h1><p id="workspace"></p></div>
       <span id="runtime" class="runtime" role="status"></span>
+      <button id="fleet-toggle" class="fleet-button" type="button" title="设备总览、配额与告警" aria-label="设备总览、配额与告警"><span data-icon="activity"></span><span>总览</span><span id="alert-badge" class="alert-badge" hidden>0</span></button>
     </header>
     <div id="notice" class="notice" role="status" hidden></div>
     <section id="conversation" class="conversation" aria-label="聊天记录">
@@ -53,6 +54,16 @@
       </div>
     </form>
   </main>
+  <dialog id="fleet-dialog" class="fleet-dialog" aria-labelledby="fleet-dialog-title">
+    <header class="fleet-dialog-head">
+      <h2 id="fleet-dialog-title">设备总览与告警</h2>
+      <div class="fleet-dialog-actions">
+        <button id="fleet-refresh" class="icon-button small" type="button" title="刷新总览" aria-label="刷新总览"><span data-icon="refresh"></span></button>
+        <button id="fleet-close" class="icon-button small" type="button" title="关闭" aria-label="关闭"><span data-icon="close"></span></button>
+      </div>
+    </header>
+    <div id="fleet-body" class="fleet-body"></div>
+  </dialog>
   <script type="module" src="./app.js"></script>
 </body>
 </html>

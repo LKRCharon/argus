@@ -74,7 +74,7 @@ export class BrowserDevice {
     const url = new URL(path, "http://device.invalid");
     const p = url.searchParams;
     const routes: Record<string, [DeviceOperation, any]> = {
-      "/api/status": ["desktop.status", {}], "/api/probe": ["desktop.probe", {}], "/api/projects": ["desktop.projects", {}],
+      "/api/status": ["desktop.status", {}], "/api/probe": ["desktop.probe", {}], "/api/telemetry": ["desktop.telemetry", {}], "/api/projects": ["desktop.projects", {}],
       "/api/alerts": ["desktop.alerts", { ...(p.get("unresolved") === "1" ? { unresolvedOnly: true } : {}), ...(p.get("limit") ? { limit: Number(p.get("limit")) } : {}) }],
       "/api/alerts/action": ["desktop.alert.action", body],
       "/api/threads": ["desktop.threads", { cursor: p.get("cursor"), projectId: p.get("projectId") }],

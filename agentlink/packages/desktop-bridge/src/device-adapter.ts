@@ -1,6 +1,7 @@
 import type { DeviceOperation } from "@agentlink/wire";
 import type { DesktopBridge } from "./bridge";
 import type { DeviceAdapter, DeviceContext } from "./device-channel";
+import { collectHostTelemetry } from "./telemetry";
 
 interface ThreadSubscription {
   threadId: string;
@@ -61,6 +62,7 @@ export class DesktopDeviceAdapter implements DeviceAdapter {
     switch (op) {
       case "desktop.status": return { desktopConnected: b.ipc.connected, platform: process.platform, transport: "paired-e2ee", permissions: "inherit", streaming: true, observedBroadcastVersion: b.ipc.observedBroadcastVersion };
       case "desktop.probe": return b.probeCompatibility();
+      case "desktop.telemetry": return collectHostTelemetry(b);
       case "desktop.projects": return b.projects();
       case "desktop.threads": return b.list(p.cursor ?? null, p.projectId);
       case "desktop.history": return b.history(p.threadId, p.cursor ?? null);

@@ -2,11 +2,12 @@ import { marked } from "marked";
 import DOMPurify from "dompurify";
 import { chooseDevice, type BrowserDevice } from "./device-client";
 import { openDeviceView } from "./device-view";
-import { ArrowUp, ChevronDown, ChevronRight, createElement, FolderOpen, LogOut, Menu, Monitor, RefreshCw, Search, Square, SquarePen, X } from "lucide";
+import { FleetPanel } from "./fleet-panel";
+import { Activity, ArrowUp, ChevronDown, ChevronRight, createElement, FolderOpen, LogOut, Menu, Monitor, RefreshCw, Search, Square, SquarePen, X } from "lucide";
 
 type Row = Record<string, any>;
 const element = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
-const icons = { send: ArrowUp, chevron: ChevronDown, folder: FolderOpen, logout: LogOut, menu: Menu, monitor: Monitor, refresh: RefreshCw, search: Search, stop: Square, compose: SquarePen, close: X } as const;
+const icons = { activity: Activity, send: ArrowUp, chevron: ChevronDown, folder: FolderOpen, logout: LogOut, menu: Menu, monitor: Monitor, refresh: RefreshCw, search: Search, stop: Square, compose: SquarePen, close: X } as const;
 for (const node of document.querySelectorAll<HTMLElement>("[data-icon]")) {
   const icon = icons[node.dataset.icon as keyof typeof icons];
   if (icon) { const graphic = createElement(icon); graphic.setAttribute("aria-hidden", "true"); node.replaceChildren(graphic); }
@@ -267,6 +268,7 @@ function applyViewPatch(patch: Row) {
 function handleStreamMessage(message: Row, onRevisionMismatch: () => void) {
   if (message.type === "connection") connection(message.connected);
   if (message.type === "error") notice(message.error);
+  if (message.type === "alert" || message.type === "alert-resolved") fleetPanel.onAlertEvent();
   if (message.type === "snapshot" && message.threadId === selected) {
     liveView = message.view; liveRevision = message.revision; scheduleRender();
   }
@@ -438,9 +440,17 @@ document.addEventListener("keydown", event => { if (event.key === "Escape" && co
 compactLayout.addEventListener("change", () => setSidebar(false));
 setSidebar(false);
 setInterval(() => { if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ type: "ping" })); }, 20000);
+const fleetPanel = new FleetPanel({
+  api: (path, body) => api(path, body),
+  getGateway: () => gateway,
+  getDeviceName: () => deviceName,
+  onNotice: text => notice(text),
+  onNavigateDevice: url => { saveDraft(); location.assign(url); },
+});
 setInterval(() => {
   if (pairedMode && !pairedDevice?.capabilities.includes("desktop.read")) return;
   if (!selected) void api("/api/status").then(status => connection(status.desktopConnected)).catch(() => connection(false));
+  void fleetPanel.syncBadge();
 }, 5000);
 async function start() {
   try {
@@ -480,7 +490,7 @@ async function start() {
       }
     }
     input.placeholder = "发送消息";
-    await loadProjects(); await loadThreads();
+    await loadProjects(); await loadThreads(); void fleetPanel.syncBadge();
     const status = await api("/api/status"); desktopReady = status.desktopConnected;
     const previous = localStorage.getItem(storageKey + "selected");
     if (previous?.startsWith("draft:")) newChat(previous.slice(6));
