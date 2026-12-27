@@ -3,8 +3,10 @@
  *
  *   A（发起方，展示配对码）          B（加入方，输入配对码）
  *        │ ───── hello(A) ───────────▶ │
- *        │ ◀── hello(B)+confirm(B)+identity(B) ── │
- *        │ ─── confirm(A)+identity(A) ▶ │
+ *        │ ◀── hello(B)+confirm(B) ── │
+ *        │ ─── confirm(A) ▶ │
+ *        │ ◀── identity(B) ── │
+ *        │ ─── identity(A) ▶ │
  *        双方完成 → PairingResult
  *
  * - confirm = HMAC(confirmKey, transcript + direction)，confirmKey 混入配对码
@@ -73,6 +75,9 @@ export class PairingSession {
   private chan?: SecureChannel;
   private peerIdentity?: PairIdentityPayload;
   private finished = false;
+  private failed = false;
+  private peerConfirmed = false;
+  private incoming: Promise<unknown> = Promise.resolve();
 
   constructor(opts: PairingSessionOptions) {
     this.opts = opts;
@@ -92,7 +97,19 @@ export class PairingSession {
     return this.helloMsg;
   }
 
-  async handle(raw: unknown): Promise<{ replies: PairWireMessage[]; result?: PairingResult }> {
+  handle(raw: unknown): Promise<{ replies: PairWireMessage[]; result?: PairingResult }> {
+    // WebSocket handlers can overlap across WebCrypto awaits. Keep protocol
+    // state ordered, and make every failure terminal even if a caller catches it.
+    const next = this.incoming.then(async () => {
+      if (this.failed) throw new PairingError("配对已失败，请重新开始");
+      try { return await this.handleNext(raw); }
+      catch (error) { this.failed = true; throw error; }
+    });
+    this.incoming = next.catch(() => {});
+    return next;
+  }
+
+  private async handleNext(raw: unknown): Promise<{ replies: PairWireMessage[]; result?: PairingResult }> {
     if (this.finished) throw new PairingError("配对已完成，收到多余消息");
     const msg = raw as PairWireMessage;
     switch (msg.kind) {
@@ -131,8 +148,9 @@ export class PairingSession {
     };
     const replies: PairWireMessage[] = [];
     if (this.opts.role === "B") {
-      // B 方一次性回齐 hello + confirm + identity，A 方先收到 hello 才能计算密钥
-      replies.push(this.helloMsg, confirm, await this.identityMessage());
+      // Identity is disclosed only after authenticating the pairing code.
+      // Keep v1 DH/KDF and transcript bytes compatible with existing clients.
+      replies.push(this.helloMsg, confirm);
     } else {
       replies.push(confirm);
     }
@@ -140,6 +158,7 @@ export class PairingSession {
   }
 
   private async handleConfirm(raw: PairWireMessage): Promise<{ replies: PairWireMessage[]; result?: PairingResult }> {
+    if (this.peerConfirmed) throw new PairingError("重复收到 confirm");
     if (!this.confirmKey || !this.transcript) throw new PairingError("协议顺序错误");
     const confirm = PairConfirmSchema.parse(raw);
     const expectDir = this.opts.role === "A" ? "B2A" : "A2B";
@@ -147,13 +166,14 @@ export class PairingSession {
     if (!constantTimeEqual(expected, b64decode(confirm.tag))) {
       throw new PairingError("密钥确认失败：配对码错误或存在中间人攻击");
     }
-    const replies: PairWireMessage[] = [];
-    if (this.opts.role === "A") replies.push(await this.identityMessage());
+    this.peerConfirmed = true;
+    const replies: PairWireMessage[] = [await this.identityMessage()];
     return { replies, result: this.tryFinish() };
   }
 
   private async handleIdentity(raw: PairWireMessage): Promise<{ replies: PairWireMessage[]; result?: PairingResult }> {
     if (!this.chan) throw new PairingError("协议顺序错误");
+    if (this.peerIdentity) throw new PairingError("重复收到 identity");
     const blob = (raw as { blob?: string }).blob;
     if (typeof blob !== "string") throw new PairingError("身份消息格式不正确");
     let payload: unknown;
@@ -177,7 +197,7 @@ export class PairingSession {
   }
 
   private tryFinish(): PairingResult | undefined {
-    if (!this.peerIdentity || !this.channelKey) return undefined;
+    if (!this.peerConfirmed || !this.peerIdentity || !this.channelKey) return undefined;
     this.finished = true;
     return {
       channelKey: this.channelKey,

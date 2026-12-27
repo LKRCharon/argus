@@ -3,7 +3,7 @@ import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import {
   generateMeshSigningKeyPair,
   meshArtifactSha256,
@@ -54,7 +54,7 @@ describe("KMac Mesh config preparation", () => {
     const prepared = withKmacRunners(base, options);
     expect(prepared.resources[0]?.statusRunnerId).toBe("kmac-status-v1");
     expect(prepared.resources[0]?.githubStatusRunnerId).toBe("kmac-github-status-v1");
-    expect(prepared.artifactRoot).toBe("/opt/agentlink/state/mesh-workspaces");
+    expect(prepared.artifactRoot).toBe(join(options.stateDir, "mesh-workspaces"));
     expect(prepared.runners).toHaveLength(3);
     expect(prepared.runners?.[0]).toMatchObject({
       id: "kmac-status-v1",
@@ -76,7 +76,7 @@ describe("KMac Mesh config preparation", () => {
       approvalRequired: false,
       allowDynamicArgs: false,
       allowInput: false,
-      fixedArgs: ["/opt/agentlink/releases/release/deploy/kmac-github-status.ts"],
+      fixedArgs: [join(dirname(options.statusScript), "kmac-github-status.ts")],
       env: {
         HOME: expect.any(String),
         PATH: "/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin",
@@ -158,7 +158,8 @@ describe("KMac Mesh config preparation", () => {
     expect(readdirSync(output)).toEqual([]);
   });
 
-  test("executes the configured Codex runner only in its artifact workspace and captures changed/deleted files", async () => {
+  // Spawns a POSIX #! shebang script directly as an executable, which Windows CreateProcess cannot execute.
+  test.skipIf(process.platform === "win32")("executes the configured Codex runner only in its artifact workspace and captures changed/deleted files", async () => {
     const testRoot = mkdtempSync(join(tmpdir(), "argus-kmac-codex-runner-"));
     tempRoots.push(testRoot);
     const checkout = join(testRoot, "checkout");

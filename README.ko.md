@@ -33,6 +33,20 @@
 
 ## 기능
 
+**클라우드 서버가 없다면 Tailscale로 한 번에 실행하세요:**
+[Tailscale 제로-VPS 가이드](agentlink/packages/desktop-bridge/docs/tailscale.md)(`cd agentlink && bun run tailscale:up`)를 통해
+단일 프로세스 내장 E2EE 릴레이, `tailscale serve` 비공개 HTTPS/WSS, 원클릭 페어링 권한 부여 및 Mac ↔ Windows MCP 협업을 바로 사용할 수 있습니다.
+
+Web, Android, Mac/Windows 간 원격 제어와 크로스 디바이스 협업이 필요하다면
+[Argus Desktop Web](agentlink/packages/desktop-bridge/README.md),
+[통합 페어링 채널](agentlink/packages/desktop-bridge/docs/unified-device.md),
+[크로스 디바이스 협업 MCP](agentlink/packages/desktop-bridge/docs/collaboration.md)를
+함께 사용할 수 있습니다. 멀티 피어 E2EE 실시간 증분 스트리밍,
+다중 코딩 에이전트 어댑터(Codex / Claude Code / Qoder / Cursor / Antigravity),
+Codex IPC 호환성 프로브, SHA-256 검증 기반 작업 트리 인계,
+인터랙티브 승인·정체 알림 허브(선택적 Telegram 버튼),
+크로스 디바이스 Fleet 상태·쿼터 패널을 제공합니다.
+
 목표는 에이전트가 **안전하게**, 멈추지 않고 일하게 두는 것. 아래 기능은 모두 그걸 위한 장치입니다.
 
 ### 에이전트가 일하는 동안 Mac은 깨워두기

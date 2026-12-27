@@ -1,0 +1,8 @@
+web/app.js
+gateway-web/login.js
+dist/
+*.sqlite*
+.env*
+!*.example
+runtime/
+fallback/build/

@@ -2,6 +2,26 @@
 
 All notable changes to Argus (formerly Electronic Clam) are documented here.
 
+## [Unreleased]
+
+### Zero-VPS Tailscale One-Shot Deployment
+- **`bun run tailscale:up` / `agentlink tailscale up`** — all-in-one zero-cloud-server mode that runs Desktop Web, an embedded AgentLink E2EE Relay (`/ws`), and multi-peer `DeviceRuntimeHub` in a single `127.0.0.1` loopback process, publishes it privately over `tailscale serve` (trusted `https://<machine>.<tailnet>.ts.net` + `wss://.../ws`, never clobbering existing ports), auto-grants capabilities on confirm-verified pairing, auto-fills relay/code in Desktop Web `?transport=paired`, and enables direct Tailscale HTTPS Mac ↔ Windows collaboration MCP via `ARGUS_COLLAB_DEVICES` (with fail-closed `Tailscale-User-Login` owner verification in `--direct-web` mode). See `agentlink/packages/desktop-bridge/docs/tailscale.md`.
+
+### Unified Device & E2EE Protocol
+- **Pairing confirm gate fix** — both TypeScript (`@agentlink/wire`) and Android (`PairingResponder.kt` / `RelayClient.kt`) now require explicit confirm verification before disclosing pairing identity, serialize async handlers, and fail closed on protocol errors.
+- **Multi-peer `DeviceRuntimeHub` & live patch streaming** — a single daemon process now concurrently serves multiple paired peers over independent two-endpoint E2EE relay channels while sharing one `DesktopBridge`, `Deliveries`, `DeviceJournal`, and `AppViewDeviceAdapter`. Replaced 1-second paired snapshot polling with `desktop.subscribe` / `desktop.unsubscribe` + pushed `device-event` incremental patches (with 8 MiB bounded chunking and legacy host fallback).
+- **Android unified protocol alignment** — added `UnifiedDeviceClient.kt` (wire parity for typed capability operations, bounded chunk reassembly, live patch projection, and native approval actions) and auto-negotiation in `RelayClient.kt` / `ArgusApp.kt` with graceful legacy fallback.
+- **Codex active-writer delivery & fork fallback** — integrated active-writer thread delivery and paginated resume/fork fallback from `codex/fix-codex-paginated-resume`.
+
+### Multi-Agent Runtime & IPC Resilience
+- **Codex IPC compatibility probe** — added read-only `probeDesktopIpc()` (`/api/probe`, `desktop.probe`) and explicit `ipc-stream-version-drift` alerts so schema drift degrades gracefully to read-only app-server history instead of failing silently.
+- **Multi-Agent adapter registry** — unified read/status adapters across Codex Desktop, Claude Code (plus headless `claude -p` / `--resume` / `interrupt`), Qoder, Cursor, and Antigravity (`/api/agents*`, `agents.*` typed device ops, and `argus_agents` / `argus_delegate_agent` MCP tools).
+
+### Cross-Device Collaboration, Alert Hub & Fleet Dashboard
+- **Verified dirty-workspace handoff** — added SHA-256 content-addressed dirty workspace capture, isolated git worktree / isolated-files staging, verified result diff capture, and safe apply back across Mac/Windows (`argus_handoff_sync`, `argus_handoff_status`, `argus_handoff_pull`, `argus_handoff_cleanup`).
+- **Interactive Approval & Alert Hub** — added `AlertHub` (pending approval tracking with opaque one-shot expiring action tokens, turn stall detection, completion/failure & IPC drift alerts), opt-in `TelegramInteractiveBridge` (inline keyboard Allow/Deny/Stop callbacks with fail-closed chat verification), `/api/alerts*`, `desktop.alerts` / `desktop.alert.action`, and `argus_alerts` MCP tool.
+- **Cross-device telemetry, quota & Fleet dashboard** — added `/api/telemetry` (Codex rollout quota snapshot parity with `CodexQuota.swift`, macOS 7-day awake summary, IPC health, multi-Agent counts), authenticated Gateway `/api/fleet`, `argus_fleet_status` MCP tool, and the responsive **Fleet & Alerts** drawer in Desktop Web.
+
 ## [0.7.0] — 2026-07-29
 
 - **Renamed: Electronic Clam is now Argus** — the app (`Argus.app`), the CLI (`argus`), the background helper (`ArgusHelper`, `com.kairong.argus.helper`), on-disk paths, and the Homebrew cask (`jadhvank/tap/argus`) are all renamed.

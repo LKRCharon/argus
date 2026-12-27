@@ -208,7 +208,8 @@ function activateFixture(fixture: Fixture, hooks?: { afterSwitch?: () => void })
   });
 }
 
-describe("KMac release workflow", () => {
+// KMac release workflow manages POSIX/macOS symlinked release trees and private 0700 dirs.
+describe.skipIf(process.platform === "win32")("KMac release workflow", () => {
   test("prepares, preflights, activates, rolls back, and is idempotent", () => {
     const fixture = createFixture("success");
     prepareFixture(fixture);

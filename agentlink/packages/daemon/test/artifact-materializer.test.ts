@@ -122,8 +122,10 @@ describe("Mesh result artifact materializer", () => {
     expect(readFileSync(join(destination, "src/main.txt"), "utf8")).toBe("after\n");
     expect(readFileSync(join(destination, "new.txt"), "utf8")).toBe("new\n");
     expect(existsSync(join(destination, "remove.txt"))).toBe(false);
-    expect(statSync(join(destination, "src/main.txt")).mode & 0o777).toBe(0o755);
-    expect(statSync(join(destination, "new.txt")).mode & 0o777).toBe(0o640);
+    if (process.platform !== "win32") {
+      expect(statSync(join(destination, "src/main.txt")).mode & 0o777).toBe(0o755);
+      expect(statSync(join(destination, "new.txt")).mode & 0o777).toBe(0o640);
+    }
   });
 
   test("rejects wrong hashes, base relations, and expected tasks", () => {
@@ -230,20 +232,22 @@ describe("Mesh result artifact materializer", () => {
     }
     expect(readdirSync(root)).toEqual([]);
 
-    expect(() => materializeMeshResultArtifact(
-      {
-        materializationRoot: root,
-        destination: "delivery",
-        baseArtifact: base,
-        resultArtifact: resultArtifact(base, "task-unsafe-observed"),
-      },
-      {
-        afterFileWrite: (_path, _index, stagingPath) => {
-          writeFileSync(join(stagingPath, "CON.txt"), "unexpected");
+    if (process.platform !== "win32") {
+      expect(() => materializeMeshResultArtifact(
+        {
+          materializationRoot: root,
+          destination: "delivery",
+          baseArtifact: base,
+          resultArtifact: resultArtifact(base, "task-unsafe-observed"),
         },
-      },
-    )).toThrow("unsafe path component");
-    expect(readdirSync(root)).toEqual([]);
+        {
+          afterFileWrite: (_path, _index, stagingPath) => {
+            writeFileSync(join(stagingPath, "CON.txt"), "unexpected");
+          },
+        },
+      )).toThrow("unsafe path component");
+      expect(readdirSync(root)).toEqual([]);
+    }
   });
 
   test("rejects symlink roots and destination path components", () => {

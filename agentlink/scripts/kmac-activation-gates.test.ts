@@ -26,6 +26,10 @@ const SHELL_PATH_PREDICATE_SCRIPTS = [
   "../deploy/run-kmac-reverse-tunnel-handoff.sh",
 ] as const;
 
+function readScript(relativePath: string): string {
+  return readFileSync(join(import.meta.dir, relativePath), "utf8").replace(/\r\n/g, "\n");
+}
+
 function extractPersistentPathPredicate(source: string): string {
   const start = source.indexOf("path_argument_is_persistent() {");
   const end = source.indexOf("\n}", start);
@@ -64,18 +68,20 @@ describe("KMac activation gates", () => {
     const invalidNewlinePath = `${normalPath}\nwith-newline`;
 
     for (const relativePath of SHELL_PATH_PREDICATE_SCRIPTS) {
-      const source = readFileSync(join(import.meta.dir, relativePath), "utf8");
+      const source = readScript(relativePath);
       expect(source).not.toContain("$'\\0'");
       const predicate = extractPersistentPathPredicate(source);
-      expect(runBashPathPredicate(predicate, normalPath)).toBe(true);
-      expect(runBashPathPredicate(predicate, invalidTemporaryPath)).toBe(false);
-      expect(runBashPathPredicate(predicate, invalidNewlinePath)).toBe(false);
+      if (process.platform !== "win32") {
+        expect(runBashPathPredicate(predicate, normalPath)).toBe(true);
+        expect(runBashPathPredicate(predicate, invalidTemporaryPath)).toBe(false);
+        expect(runBashPathPredicate(predicate, invalidNewlinePath)).toBe(false);
+      }
     }
   });
 
-  test("executes the candidate config gate with a readonly module binding", () => {
-    const activation = readFileSync(join(import.meta.dir,
-      "../deploy/activate-kmac-watcher.sh"), "utf8");
+  // Uses macOS BSD /usr/bin/stat -f '%Lp' inside KMac's launchd activation script.
+  test.skipIf(process.platform !== "darwin")("executes the candidate config gate with a readonly module binding", () => {
+    const activation = readScript("../deploy/activate-kmac-watcher.sh");
     const gate = extractCandidateConfigGate(activation);
     const testRoot = mkdtempSync(join(tmpdir(), "argus-kmac-config-gate-"));
     const baseRoot = join(testRoot, "agentlink");
@@ -339,8 +345,7 @@ describe("KMac activation gates", () => {
     expect(remoteCodexControlIsEnabled({})).toBe(false);
     expect(remoteCodexControlIsEnabled(null)).toBe(false);
 
-    const activation = readFileSync(join(import.meta.dir,
-      "../deploy/activate-kmac-watcher.sh"), "utf8");
+    const activation = readScript("../deploy/activate-kmac-watcher.sh");
     expect(activation).toContain(
       'readonly REQUIRE_REMOTE_CODEX_CONTROL="${ARGUS_REQUIRE_REMOTE_CODEX_CONTROL:?ARGUS_REQUIRE_REMOTE_CODEX_CONTROL is required}"',
     );
@@ -353,10 +358,8 @@ describe("KMac activation gates", () => {
   });
 
   test("gates GitHub authentication only when the deployment explicitly opts in", () => {
-    const activation = readFileSync(join(import.meta.dir,
-      "../deploy/activate-kmac-watcher.sh"), "utf8");
-    const workflow = readFileSync(join(import.meta.dir,
-      "../deploy/kmac-release-workflow.ts"), "utf8");
+    const activation = readScript("../deploy/activate-kmac-watcher.sh");
+    const workflow = readScript("../deploy/kmac-release-workflow.ts");
 
     expect(activation).toContain('readonly REQUIRE_GITHUB_AUTH="${ARGUS_REQUIRE_GITHUB_AUTH:-false}"');
     expect(activation).toContain(
@@ -371,14 +374,16 @@ describe("KMac activation gates", () => {
   });
 
   test("atomically replaces current without following its destination symlink", () => {
-    const activation = readFileSync(join(import.meta.dir,
-      "../deploy/activate-kmac-watcher.sh"), "utf8");
+    const activation = readScript("../deploy/activate-kmac-watcher.sh");
     const switchFunction = extractAtomicLinkSwitch(activation);
     expect(activation).toContain('/bin/mv -f -h "$temporary" "$CURRENT"');
     expect(activation).not.toContain('/bin/mv -f "$temporary" "$CURRENT"');
     expect(switchFunction).toContain(
       '/bin/rm -f "$temporary" || true; return 1',
     );
+
+    // Executes macOS BSD /bin/mv -f -h; non-darwin platforms still validate the static invariants above.
+    if (process.platform !== "darwin") return;
 
     const testRoot = mkdtempSync(join(tmpdir(), "argus-kmac-link-"));
     try {
@@ -489,7 +494,7 @@ describe("KMac activation gates", () => {
       "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=3", "-o", "ConnectTimeout=10",
       "-R", "127.0.0.1:22022:127.0.0.1:22", "seoul",
     ]);
-    const handoff = readFileSync(join(import.meta.dir, "../deploy/handoff-kmac-reverse-tunnel.sh"), "utf8");
+    const handoff = readScript("../deploy/handoff-kmac-reverse-tunnel.sh");
     expect(handoff).not.toMatch(/\beval\s/);
     expect(handoff).toContain("/usr/bin/ssh -fNT");
     expect(handoff).toContain("127.0.0.1:22022:127.0.0.1:22");
@@ -513,8 +518,7 @@ describe("KMac activation gates", () => {
   });
 
   test("identifies the manual tunnel without a forwarded client socket", () => {
-    const handoff = readFileSync(join(import.meta.dir,
-      "../deploy/handoff-kmac-reverse-tunnel.sh"), "utf8");
+    const handoff = readScript("../deploy/handoff-kmac-reverse-tunnel.sh");
     const identityStart = handoff.indexOf("manual_identity_for_pid() {");
     const identityEnd = handoff.indexOf("\n}\n\nlaunchd_running_pid()", identityStart);
     expect(identityStart).toBeGreaterThan(-1);
@@ -527,23 +531,25 @@ describe("KMac activation gates", () => {
     expect(identity).not.toContain("lsof");
     expect(identity).not.toContain("ESTABLISHED");
 
-    const result = spawnSync("/bin/bash", [
-      "-c",
-      [
-        "set -u",
-        'EXPECTED_MANUAL_COMMAND="fixed-manual-command"',
-        'manual_command() { printf "%s\\n" "$EXPECTED_MANUAL_COMMAND"; }',
-        identity,
-        'manual_identity_for_pid "$$"',
-      ].join("\n"),
-      "manual-identity-regression",
-    ], {
-      encoding: "utf8",
-    });
-    expect(result.status).toBe(0);
-    expect(result.error).toBeUndefined();
-    expect(result.stdout).toBe("");
-    expect(result.stderr).toBe("");
+    if (process.platform !== "win32") {
+      const result = spawnSync("/bin/bash", [
+        "-c",
+        [
+          "set -u",
+          'EXPECTED_MANUAL_COMMAND="fixed-manual-command"',
+          'manual_command() { printf "%s\\n" "$EXPECTED_MANUAL_COMMAND"; }',
+          identity,
+          'manual_identity_for_pid "$$"',
+        ].join("\n"),
+        "manual-identity-regression",
+      ], {
+        encoding: "utf8",
+      });
+      expect(result.status).toBe(0);
+      expect(result.error).toBeUndefined();
+      expect(result.stdout).toBe("");
+      expect(result.stderr).toBe("");
+    }
 
     const identityCheck = handoff.indexOf(
       'manual_identity_for_pid "$EXPECTED_MANUAL_PID" || fail_precondition manual_tunnel_identity',
@@ -561,12 +567,9 @@ describe("KMac activation gates", () => {
   });
 
   test("dispatches only the fixed detached handoff worker", () => {
-    const dispatcher = readFileSync(join(import.meta.dir,
-      "../deploy/dispatch-kmac-reverse-tunnel.sh"), "utf8");
-    const worker = readFileSync(join(import.meta.dir,
-      "../deploy/run-kmac-reverse-tunnel-handoff.sh"), "utf8");
-    const handoff = readFileSync(join(import.meta.dir,
-      "../deploy/handoff-kmac-reverse-tunnel.sh"), "utf8");
+    const dispatcher = readScript("../deploy/dispatch-kmac-reverse-tunnel.sh");
+    const worker = readScript("../deploy/run-kmac-reverse-tunnel-handoff.sh");
+    const handoff = readScript("../deploy/handoff-kmac-reverse-tunnel.sh");
     expect(dispatcher).not.toMatch(/\beval\s/);
     expect(dispatcher).not.toContain("$@");
     expect(dispatcher).not.toMatch(/\bsh\s+-c\b/);
@@ -588,8 +591,7 @@ describe("KMac activation gates", () => {
     expect(dispatcher).toContain('[[ "$child_pid" != "$EXPECTED_PID" ]] || return 1');
     expect(dispatcher).toContain('readonly NEVER_TERMINATE_PID="97171"');
     expect(dispatcher).toContain('[[ "$child_pid" != "$NEVER_TERMINATE_PID" ]] || return 1');
-    const activation = readFileSync(join(import.meta.dir,
-      "../deploy/activate-kmac-watcher.sh"), "utf8");
+    const activation = readScript("../deploy/activate-kmac-watcher.sh");
     expect(activation).toContain("runner?.fixedArgs?.length !== 1");
     expect(activation).toContain("runner?.executable !== process.env.EXPECTED_RUNTIME_BUN");
     expect(activation).toContain("Object.keys(env).length === Object.keys(expectedEnv).length");
@@ -645,10 +647,8 @@ describe("KMac activation gates", () => {
   });
 
   test("records absent-marker rollback state instead of leaving a self-starting plist", () => {
-    const installer = readFileSync(join(import.meta.dir,
-      "../deploy/install-kmac-reverse-tunnel.sh"), "utf8");
-    const handoff = readFileSync(join(import.meta.dir,
-      "../deploy/handoff-kmac-reverse-tunnel.sh"), "utf8");
+    const installer = readScript("../deploy/install-kmac-reverse-tunnel.sh");
+    const handoff = readScript("../deploy/handoff-kmac-reverse-tunnel.sh");
     expect(installer).toContain("reverse-tunnel-plist.absent");
     expect(installer).toContain("state=target_absent");
     expect(handoff).toContain("restore_previous_plist");
@@ -656,8 +656,8 @@ describe("KMac activation gates", () => {
   });
 
   test("keeps the stable Codex path after login-shell path_helper", () => {
-    const bootstrap = readFileSync(join(import.meta.dir, "../deploy/kmac-bootstrap.sh"), "utf8");
-    const readiness = readFileSync(join(import.meta.dir, "../deploy/kmac-readiness.sh"), "utf8");
+    const bootstrap = readScript("../deploy/kmac-bootstrap.sh");
+    const readiness = readScript("../deploy/kmac-readiness.sh");
     expect(bootstrap).toContain('ZPROFILE="$HOME/.zprofile"');
     expect(bootstrap).toContain('append_zsh_path_block "$ZPROFILE"');
     expect(bootstrap).toContain('/bin/mv -f "$temporary" "$target"');
@@ -666,8 +666,7 @@ describe("KMac activation gates", () => {
   });
 
   test("routes every post-switch failure through the top-level rollback", () => {
-    const activation = readFileSync(join(import.meta.dir,
-      "../deploy/activate-kmac-watcher.sh"), "utf8");
+    const activation = readScript("../deploy/activate-kmac-watcher.sh");
     const attemptStart = activation.indexOf("\nactivation_attempted=1\n");
     const successTrap = activation.indexOf("\ntrap - ERR INT TERM\n", attemptStart);
     expect(attemptStart).toBeGreaterThan(-1);
@@ -683,8 +682,7 @@ describe("KMac activation gates", () => {
   });
 
   test("keeps command substitutions free of trap changes", () => {
-    const activation = readFileSync(join(import.meta.dir,
-      "../deploy/activate-kmac-watcher.sh"), "utf8");
+    const activation = readScript("../deploy/activate-kmac-watcher.sh");
     const attemptStart = activation.indexOf("\nactivation_attempted=1\n");
     const successTrap = activation.indexOf("\ntrap - ERR INT TERM\n", attemptStart);
     const postAttempt = activation.slice(attemptStart, successTrap);
@@ -702,8 +700,7 @@ describe("KMac activation gates", () => {
   });
 
   test("uses deterministic rollback handlers and disables them on exit", () => {
-    const activation = readFileSync(join(import.meta.dir,
-      "../deploy/activate-kmac-watcher.sh"), "utf8");
+    const activation = readScript("../deploy/activate-kmac-watcher.sh");
     const rollbackStart = activation.indexOf("rollback() {");
     const rollbackEnd = activation.indexOf("\n}\ntrap rollback ERR\n", rollbackStart);
     const trapBlock = [
@@ -724,9 +721,8 @@ describe("KMac activation gates", () => {
     expect(successCleanup).toBeLessThan(activation.indexOf("\nprintf ", successCleanup));
   });
 
-  test("preserves ERR and signal exit statuses through real Bash traps", () => {
-    const activation = readFileSync(join(import.meta.dir,
-      "../deploy/activate-kmac-watcher.sh"), "utf8");
+  test.skipIf(process.platform === "win32")("preserves ERR and signal exit statuses through real Bash traps", () => {
+    const activation = readScript("../deploy/activate-kmac-watcher.sh");
     const rollbackStart = activation.indexOf("rollback() {");
     const rollbackEnd = activation.indexOf("\n}\ntrap rollback ERR\n", rollbackStart);
     const rollback = activation.slice(rollbackStart, rollbackEnd + 2);
@@ -750,9 +746,8 @@ describe("KMac activation gates", () => {
     expect(run("( /bin/sleep 0.01; /bin/kill -TERM \"$$\" ) & wait \"$!\"").status).toBe(143);
   });
 
-  test("suppresses inherited ERR in the production sha256 helper and fails closed", () => {
-    const activation = readFileSync(join(import.meta.dir,
-      "../deploy/activate-kmac-watcher.sh"), "utf8");
+  test.skipIf(process.platform === "win32")("suppresses inherited ERR in the production sha256 helper and fails closed", () => {
+    const activation = readScript("../deploy/activate-kmac-watcher.sh");
     const helperStart = activation.indexOf("sha256_file() {");
     const helperEnd = activation.indexOf("\n}\nfail_precondition", helperStart);
     expect(helperStart).toBeGreaterThan(-1);
@@ -799,8 +794,7 @@ describe("KMac activation gates", () => {
   });
 
   test("waits for launchd readiness with a bounded poll and one kickstart per phase", () => {
-    const activation = readFileSync(join(import.meta.dir,
-      "../deploy/activate-kmac-watcher.sh"), "utf8");
+    const activation = readScript("../deploy/activate-kmac-watcher.sh");
     const waitStart = activation.indexOf("wait_for_watcher_process() {");
     const waitEnd = activation.indexOf("\n}", waitStart);
     expect(waitStart).toBeGreaterThan(-1);
@@ -835,9 +829,8 @@ describe("KMac activation gates", () => {
     expect(activation).toContain("if wait_for_watcher_process; then");
   });
 
-  test("exercises readiness retry and timeout bounds without touching launchd", () => {
-    const activation = readFileSync(join(import.meta.dir,
-      "../deploy/activate-kmac-watcher.sh"), "utf8");
+  test.skipIf(process.platform === "win32")("exercises readiness retry and timeout bounds without touching launchd", () => {
+    const activation = readScript("../deploy/activate-kmac-watcher.sh");
     const waitStart = activation.indexOf("wait_for_watcher_process() {");
     const waitEnd = activation.indexOf("\n}", waitStart);
     const wait = activation.slice(waitStart, waitEnd + 2);
@@ -861,8 +854,7 @@ describe("KMac activation gates", () => {
   });
 
   test("reports only fixed activation and rollback failure stages", () => {
-    const activation = readFileSync(join(import.meta.dir,
-      "../deploy/activate-kmac-watcher.sh"), "utf8");
+    const activation = readScript("../deploy/activate-kmac-watcher.sh");
     for (const stage of [
       "preflight",
       "unknown",
@@ -899,8 +891,7 @@ describe("KMac activation gates", () => {
   });
 
   test("requires both restored artifacts and their proofs before reporting rollback", () => {
-    const activation = readFileSync(join(import.meta.dir,
-      "../deploy/activate-kmac-watcher.sh"), "utf8");
+    const activation = readScript("../deploy/activate-kmac-watcher.sh");
     const rollbackStart = activation.indexOf("rollback() {");
     const rollbackEnd = activation.indexOf("\n}\ntrap rollback ERR\n", rollbackStart);
     expect(rollbackStart).toBeGreaterThan(-1);

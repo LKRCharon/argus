@@ -135,7 +135,7 @@ fun aesDecrypt(key: ByteArray, blob: ByteArray, aad: ByteArray? = null): ByteArr
 }
 
 class SecureChannel(private val key: ByteArray) {
-    suspend fun seal(payload: Map<String, Any?>): String {
+    fun seal(payload: Map<String, Any?>): String {
         val json = serialize(payload).toByteArray()
         return b64Encode(aesEncrypt(key, json))
     }

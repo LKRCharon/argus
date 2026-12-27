@@ -137,6 +137,11 @@ class RelayClient(
     private var chan: SecureChannel? = null
     private var longTermKey: ByteArray? = null
     private var heartbeatExecutor: ScheduledExecutorService? = null
+    private val deviceAssembler = DeviceReplyAssembler()
+    private val deviceWaiters = mutableMapOf<String, kotlinx.coroutines.CancellableContinuation<Map<String, Any?>>>()
+
+    /** Unified device protocol events/replies (`device-ready`, `device-reply`, `device-event`). */
+    var onDevicePayload: ((Map<String, Any?>) -> Unit)? = null
 
     /** input-ack from the daemon: (sessionId, status, note). */
     var onInputAck: ((String, String, String) -> Unit)? = null
@@ -261,8 +266,24 @@ class RelayClient(
             val enc = (msg["data"] as? Map<*, *>)?.get("enc") as? String
             if (enc != null) {
                 try {
-                    val payload = chan!!.open(enc)
+                    var payload = chan!!.open(enc)
+                    if (payload["kind"] == "device-chunk") {
+                        payload = deviceAssembler.accept(payload) ?: return
+                    }
                     when (payload["kind"]) {
+                        "device-ready", "device-reply", "device-event" -> {
+                            val key = when (payload["kind"]) {
+                                "device-ready" -> payload["nonce"] as? String
+                                "device-reply" -> payload["requestId"] as? String
+                                else -> null
+                            }
+                            val waiter = if (key != null) synchronized(deviceWaiters) { deviceWaiters.remove(key) } else null
+                            if (waiter != null) {
+                                if (waiter.isActive) waiter.resume(payload)
+                            } else {
+                                onDevicePayload?.invoke(payload)
+                            }
+                        }
                         "agent-event" -> onEvent(AgentEvent(
                             payload["sessionId"] as? String ?: "",
                             payload["agent"] as? String ?: "",
@@ -409,58 +430,23 @@ class RelayClient(
         if (joined["op"] == "error") throw Exception(joined["message"] as? String ?: "error")
         if (joined["role"] != "B") throw Exception("未找到等待中的配对发起方")
 
-        val pepper = pepperFromSecret(code.secret)
-        val eph = generateKeyPair()
-        val helloMsg = mapOf(
-            "v" to 1, "kind" to "hello", "role" to "B",
-            "ephPub" to b64Encode(eph.publicKey), "device" to mapOf("name" to device.first, "platform" to device.second)
-        )
-
-        // Wait for A's hello
-        val aHello = wait { it["op"] == "pair-data" }
-        val aData = aHello["data"] as Map<String, Any?>
-        val aEphPub = b64Decode(aData["ephPub"] as String)
-        val shared = dh(eph.secretKey, aEphPub)
-
-        val helloA = aData // A's hello
-        val helloB = helloMsg // B's hello
-        // TS side double-stringifies: pairing.ts feeds stableStringify(hello)
-        // into transcriptHash, which stringifies again (quoted+escaped).
-        // Mirror that exactly or the confirm tags can never match.
-        val transcript = transcriptHash(stableStringify(helloA), stableStringify(helloB))
-        val confirmKey = deriveConfirmKey(shared, pepper)
-        val channelKey = deriveChannelKey(shared)
-        val chan = SecureChannel(channelKey)
-        this.chan = chan
-
-        // Send hello + confirm + identity
-        val bConfirm = confirmTag(confirmKey, "B2A", transcript)
-        val identityPayload = mapOf(
-            "v" to 1, "kind" to "identity",
-            "identityPub" to b64Encode(identity.publicKey),
-            "device" to mapOf("name" to device.first, "platform" to device.second)
-        )
-        val identityBlob = chan.seal(identityPayload)
-
-        // Send all three messages
-        send(mapOf("op" to "pair-data", "data" to helloMsg))
-        send(mapOf("op" to "pair-data", "data" to mapOf("v" to 1, "kind" to "confirm", "tag" to b64Encode(bConfirm))))
-        send(mapOf("op" to "pair-data", "data" to mapOf("v" to 1, "kind" to "identity", "blob" to identityBlob)))
-
-        // Wait for A's confirm
-        val aConfirmMsg = wait { it["op"] == "pair-data" }
-        val aConfirmData = aConfirmMsg["data"] as Map<String, Any?>
-        if (aConfirmData["kind"] != "confirm") throw Exception("protocol error")
-        val expectedConfirm = confirmTag(confirmKey, "A2B", transcript)
-        if (!constantTimeEquals(expectedConfirm, b64Decode(aConfirmData["tag"] as String)))
-            throw Exception("密钥确认失败")
-
-        // Wait for A's identity
-        val aIdentityMsg = wait { it["op"] == "pair-data" }
-        val aIdentityData = aIdentityMsg["data"] as Map<String, Any?>
-        val aIdentityPayload = chan.open(aIdentityData["blob"] as String)
-        val peerIdentityPub = b64Decode(aIdentityPayload["identityPub"] as String)
-        val peerDevice = aIdentityPayload["device"] as Map<String, Any?>
+        val handshake = PairingResponder(code.secret, identity, device)
+        var paired: PairingResponder.Result? = null
+        try {
+            while (paired == null) {
+                val message = wait { it["op"] == "pair-data" || it["op"] == "pair-peer-left" || it["op"] == "error" }
+                require(message["op"] == "pair-data") { "pairing disconnected" }
+                @Suppress("UNCHECKED_CAST")
+                val step = handshake.handle(message["data"] as Map<String, Any?>)
+                for (reply in step.replies) send(mapOf("op" to "pair-data", "data" to reply))
+                paired = step.result
+            }
+        } catch (error: Exception) {
+            send(mapOf("op" to "pair-data", "data" to mapOf("v" to 1, "kind" to "abort")))
+            throw error
+        }
+        val peerIdentityPub = paired.peerPublicKey
+        val peerDevice = paired.peerDevice
 
         val ltk = deriveLongTermKey(dh(identity.secretKey, peerIdentityPub))
         longTermKey = ltk
@@ -506,20 +492,20 @@ class RelayClient(
             override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
                 Log.i(TAG, "websocket closing code=$code reason=$reason")
                 if (ws !== webSocket) return
-                ws = null; chan = null; stopHeartbeat()
+                ws = null; chan = null; stopHeartbeat(); clearDevicePending("connection closed")
                 reportStatus("disconnected", closeDetail(code, reason))
                 webSocket.close(code, null)
             }
             override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
                 Log.i(TAG, "websocket closed code=$code reason=$reason")
                 if (ws !== webSocket) return
-                ws = null; chan = null; stopHeartbeat()
+                ws = null; chan = null; stopHeartbeat(); clearDevicePending("connection closed")
                 reportStatus("disconnected", closeDetail(code, reason))
             }
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
                 Log.w(TAG, "websocket failure: ${t.javaClass.simpleName}: ${t.message}")
                 if (ws !== webSocket) return
-                ws = null; chan = null; stopHeartbeat()
+                ws = null; chan = null; stopHeartbeat(); clearDevicePending(failureDetail(t))
                 reportStatus("disconnected", failureDetail(t))
             }
         })
@@ -658,8 +644,8 @@ class RelayClient(
 
     /**
      * Send a message into a Codex thread. Unlike Qoder, this reaches the very
-     * thread the desktop app has open — app-server owns the session, so a mid-turn
-     * message steers the running turn instead of queueing behind it.
+     * thread the desktop app has open. Active input steers the running turn;
+     * idle desktop-owned input can remain durably queued for that owner.
      */
     /** Returns false when the message could not be handed to the socket. */
     suspend fun sendCodexInput(threadId: String, text: String): Boolean {
@@ -692,8 +678,97 @@ class RelayClient(
         ws = null
         chan = null
         stopHeartbeat()
+        clearDevicePending(detail ?: "disconnected")
         socket?.close(1000, "bye")
         reportStatus("disconnected", detail)
+    }
+
+    private fun clearDevicePending(reason: String) {
+        deviceAssembler.clear()
+        val pending = synchronized(deviceWaiters) {
+            val copy = deviceWaiters.values.toList()
+            deviceWaiters.clear()
+            copy
+        }
+        for (cont in pending) {
+            if (cont.isActive) cont.resumeWith(Result.failure(Exception(reason)))
+        }
+    }
+
+    private fun sendOnlineEncryptedPayload(payload: Map<String, Any?>): Boolean {
+        val channel = chan ?: return false
+        val enc = channel.seal(payload)
+        return send(mapOf("op" to "chan-data", "delivery" to "online", "data" to mapOf("enc" to enc)))
+    }
+
+    private suspend fun awaitDevicePayload(key: String, timeoutMs: Long, sendFrame: () -> Boolean): Map<String, Any?> =
+        kotlinx.coroutines.suspendCancellableCoroutine { cont ->
+            synchronized(deviceWaiters) { deviceWaiters[key] = cont }
+            cont.invokeOnCancellation {
+                synchronized(deviceWaiters) {
+                    if (deviceWaiters[key] === cont) deviceWaiters.remove(key)
+                }
+            }
+            if (!sendFrame()) {
+                synchronized(deviceWaiters) { deviceWaiters.remove(key) }
+                if (cont.isActive) cont.resumeWith(Result.failure(Exception("设备通道未就绪")))
+                return@suspendCancellableCoroutine
+            }
+            Thread {
+                Thread.sleep(timeoutMs)
+                val removed = synchronized(deviceWaiters) {
+                    if (deviceWaiters[key] === cont) deviceWaiters.remove(key) else null
+                }
+                if (removed === cont && cont.isActive) {
+                    cont.resumeWith(Result.failure(Exception("设备响应超时，请检查状态后再重试")))
+                }
+            }.apply { isDaemon = true }.start()
+        }
+
+    /** Perform a typed unified-device handshake (`device-hello` -> `device-ready`). */
+    suspend fun handshakeUnifiedDevice(
+        requesterFingerprint: String,
+        targetFingerprint: String,
+        timeoutMs: Long = 3_500L,
+    ): UnifiedDeviceReady {
+        val nonce = UUID.randomUUID().toString()
+        val hello = UnifiedDeviceProtocol.buildHello(requesterFingerprint, targetFingerprint, nonce)
+        val ready = awaitDevicePayload(nonce, timeoutMs) { sendOnlineEncryptedPayload(hello) }
+        require(ready["kind"] == "device-ready") { "Invalid device-ready reply" }
+        val session = ready["session"] as? String ?: error("Missing device session")
+        val target = ready["target"] as? String ?: error("Missing device target")
+        val requester = ready["requester"] as? String ?: error("Missing device requester")
+        require(target == targetFingerprint && requester == requesterFingerprint) { "Device identity binding mismatch" }
+        val caps = (ready["capabilities"] as? List<*>)?.mapNotNull { it as? String }?.toSet() ?: emptySet()
+        return UnifiedDeviceReady(nonce, requester, target, session, caps)
+    }
+
+    /** Execute one typed unified-device operation (`device-request` -> `device-reply`). */
+    suspend fun callDeviceOperation(
+        requesterFingerprint: String,
+        targetFingerprint: String,
+        session: String,
+        capabilities: Set<String>,
+        operation: String,
+        params: Map<String, Any?> = emptyMap(),
+        requestId: String = UUID.randomUUID().toString(),
+        timeoutMs: Long = 10_000L,
+    ): Any? {
+        val req = UnifiedDeviceProtocol.buildRequest(
+            requester = requesterFingerprint,
+            target = targetFingerprint,
+            session = session,
+            operation = operation,
+            params = params,
+            capabilities = capabilities,
+            requestId = requestId,
+            deadlineAt = System.currentTimeMillis() + minOf(timeoutMs, 9_000L),
+        )
+        val reply = awaitDevicePayload(requestId, timeoutMs) { sendOnlineEncryptedPayload(req) }
+        require(reply["session"] == session) { "Device session mismatch" }
+        val err = reply["error"] as? String
+        if (!err.isNullOrBlank()) throw Exception(err)
+        return reply["result"]
     }
 
     private suspend fun sendEncryptedPayload(payload: Map<String, Any?>): Boolean {

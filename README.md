@@ -29,6 +29,22 @@ and phone connection are optional and must be configured by their owner.
 
 ## Quick start
 
+**No cloud server? Start in one command with Tailscale:** see
+[Tailscale Zero-VPS Guide](agentlink/packages/desktop-bridge/docs/tailscale.md)
+(`cd agentlink && bun run tailscale:up`) for an all-in-one loopback server
+(Desktop Web + embedded E2EE Relay + multi-peer `DeviceRuntimeHub` + automatic
+private `tailscale serve` HTTPS/WSS + zero-VPS Mac ↔ Windows MCP collaboration).
+
+For browser and cross-device control of Mac and Windows coding agents, see
+[Argus Desktop Web](agentlink/packages/desktop-bridge/README.md),
+[Unified Paired Device](agentlink/packages/desktop-bridge/docs/unified-device.md),
+and [Cross-Device Collaboration MCP](agentlink/packages/desktop-bridge/docs/collaboration.md).
+They provide live Codex Desktop streaming, multi-peer E2EE paired channels,
+multi-Agent adapters (Codex, Claude Code, Qoder, Cursor, Antigravity),
+Codex IPC compatibility probing, SHA-256 verified dirty-workspace handoff,
+interactive approval & stall alerts (with opt-in Telegram inline buttons), and a
+cross-device Fleet status & quota drawer.
+
 Build and open the macOS app from the repository root:
 
 ```bash

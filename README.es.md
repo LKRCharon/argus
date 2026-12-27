@@ -33,6 +33,20 @@ Detecta el *trabajo*, no solo un proceso en ejecución.
 
 ## Funciones
 
+**¿Sin servidor en la nube? Empieza con un solo comando usando Tailscale:** consulta la
+[Guía de Tailscale sin VPS](agentlink/packages/desktop-bridge/docs/tailscale.md) (`cd agentlink && bun run tailscale:up`)
+para ejecutar Desktop Web + relay E2EE integrado + `tailscale serve` HTTPS/WSS privado + emparejamiento automático y colaboración MCP Mac ↔ Windows.
+
+Para control remoto y colaboración entre dispositivos (Web, Android, Mac/Windows), consulta
+[Argus Desktop Web](agentlink/packages/desktop-bridge/README.md),
+[Canal Unificado de Emparejamiento](agentlink/packages/desktop-bridge/docs/unified-device.md) y
+[MCP de Colaboración entre Dispositivos](agentlink/packages/desktop-bridge/docs/collaboration.md).
+Incluyen streaming incremental E2EE multipunto en tiempo real,
+adaptadores multi-agente (Codex, Claude Code, Qoder, Cursor, Antigravity),
+sonda de compatibilidad de Codex IPC, traspaso aislado de árboles de trabajo con verificación SHA-256,
+centro interactivo de aprobaciones y alertas de bloqueo (con botones opcionales en Telegram)
+y panel de estado Fleet y cuota entre dispositivos.
+
 El objetivo es que tu agente siga trabajando — de forma **segura** — sin interrupciones. Todo lo de abajo está al servicio de eso.
 
 ### Mantener despierto según el agente

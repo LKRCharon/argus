@@ -151,6 +151,19 @@ class ArgusViewModel : ViewModel() {
      *  the auto-reconnect effect (it only checked status == disconnected). */
     var userWantsConnection by mutableStateOf(true)
         private set
+    /** Active unified-device session capabilities when connected to a unified Host. */
+    var unifiedCapabilities by mutableStateOf<Set<String>>(emptySet())
+        private set
+    val isUnifiedDeviceActive: Boolean
+        get() = unifiedSessionId != null
+
+    private var unifiedSessionId: String? = null
+    private var unifiedHeartbeatJob: Job? = null
+    private var unifiedSubscribedThreadId: String? = null
+    private val unifiedLiveViews = mutableMapOf<String, Map<String, Any?>>()
+    private val unifiedRevisions = mutableMapOf<String, Int>()
+    private val unifiedActiveTurns = mutableMapOf<String, String>()
+    private val unifiedApprovals = mutableMapOf<String, Triple<String, String, Map<String, Any?>>>()
 
     private var store: IdentityStore? = null
     private var sessionStore: SessionStore? = null
@@ -364,7 +377,23 @@ class ArgusViewModel : ViewModel() {
 
     fun setActiveSession(id: String?) {
         val previous = activeSessionId
-        if (previous != null && previous != id) cancelPendingCodexHistory(previous)
+        if (previous != null && previous != id) {
+            cancelPendingCodexHistory(previous)
+            if (unifiedSubscribedThreadId == previous) {
+                val client = relayClient
+                val sess = unifiedSessionId
+                val targetFp = activePeerFingerprint
+                val caps = unifiedCapabilities
+                unifiedSubscribedThreadId = null
+                if (client != null && sess != null && targetFp != null) {
+                    viewModelScope.launch(Dispatchers.IO) {
+                        runCatching {
+                            client.callDeviceOperation(myFingerprint, targetFp, sess, caps, "desktop.unsubscribe", mapOf("threadId" to previous))
+                        }
+                    }
+                }
+            }
+        }
         activeSessionId = id
     }
 
@@ -389,6 +418,7 @@ class ArgusViewModel : ViewModel() {
 
     /** Forget only in-memory state belonging to the previously selected Host. */
     private fun clearHostView() {
+        clearUnifiedState()
         setActiveSession(null)
         sessions = emptyMap()
         catalog = emptyList()
@@ -396,6 +426,18 @@ class ArgusViewModel : ViewModel() {
         cloudUrl = null
         pendingNewSession = false
         lastPersistAt = 0L
+    }
+
+    private fun clearUnifiedState() {
+        unifiedHeartbeatJob?.cancel()
+        unifiedHeartbeatJob = null
+        unifiedSessionId = null
+        unifiedCapabilities = emptySet()
+        unifiedSubscribedThreadId = null
+        unifiedLiveViews.clear()
+        unifiedRevisions.clear()
+        unifiedActiveTurns.clear()
+        unifiedApprovals.clear()
     }
 
     /** Load the selected Host's encrypted cache without blocking composition. */
@@ -471,12 +513,16 @@ class ArgusViewModel : ViewModel() {
                         // explanation irrelevant.
                         "channel-ready" -> {
                             connectionDetail = null
+                            probeUnifiedDevice(seq)
                             if (refreshCatalogAfterConnection) {
                                 refreshCatalogAfterConnection = false
                                 requestCatalog()
                             }
                         }
-                        "disconnected" -> connectionDetail = status.detail
+                        "disconnected" -> {
+                            clearUnifiedState()
+                            connectionDetail = status.detail
+                        }
                         // Retain a useful cause while Compose's reconnect effect
                         // advances through connecting/pairing.
                         else -> if (status.detail != null) connectionDetail = status.detail
@@ -663,6 +709,11 @@ class ArgusViewModel : ViewModel() {
                     catalogLoading = false
                 }
             }
+            c.onDevicePayload = { payload ->
+                if (seq == clientSeq && payload["kind"] == "device-event") {
+                    viewModelScope.launch(Dispatchers.Main) { handleUnifiedDeviceEvent(payload) }
+                }
+            }
             c.onCloudSessionUrl = { url, note ->
                 if (seq == clientSeq) viewModelScope.launch(Dispatchers.Main) {
                     cloudUrl = url.ifEmpty { null }
@@ -826,6 +877,182 @@ class ArgusViewModel : ViewModel() {
         }
     }
 
+    private fun probeUnifiedDevice(seq: Int) {
+        val client = relayClient ?: return
+        val targetFp = activePeerFingerprint ?: return
+        val requesterFp = myFingerprint
+        if (requesterFp.isBlank()) return
+        viewModelScope.launch(Dispatchers.IO) {
+            val ready = runCatching { client.handshakeUnifiedDevice(requesterFp, targetFp, 3_000L) }.getOrNull()
+                ?: return@launch
+            withContext(Dispatchers.Main) {
+                if (seq != clientSeq || relayClient !== client) return@withContext
+                unifiedSessionId = ready.session
+                unifiedCapabilities = ready.capabilities
+                startUnifiedHeartbeat(seq, client, requesterFp, targetFp, ready.session)
+                if ("desktop.read" in ready.capabilities) {
+                    refreshUnifiedCatalog()
+                }
+            }
+        }
+    }
+
+    private fun startUnifiedHeartbeat(seq: Int, client: RelayClient, requesterFp: String, targetFp: String, session: String) {
+        unifiedHeartbeatJob?.cancel()
+        unifiedHeartbeatJob = viewModelScope.launch(Dispatchers.IO) {
+            while (seq == clientSeq && unifiedSessionId == session) {
+                delay(5_000L)
+                if (seq != clientSeq || unifiedSessionId != session) break
+                val ok = runCatching {
+                    client.callDeviceOperation(requesterFp, targetFp, session, unifiedCapabilities, "device.ping", emptyMap(), timeoutMs = 4_000L)
+                }.isSuccess
+                if (!ok) {
+                    withContext(Dispatchers.Main) {
+                        if (seq == clientSeq && unifiedSessionId == session) clearUnifiedState()
+                    }
+                    break
+                }
+            }
+        }
+    }
+
+    @Suppress("UNCHECKED_CAST")
+    private fun applyUnifiedSnapshot(threadId: String, revision: Int, view: Map<String, Any?>) {
+        unifiedLiveViews[threadId] = view
+        unifiedRevisions[threadId] = revision
+        val projected = UnifiedDesktopViewProjection.project(threadId, view)
+        if (projected.activeTurnId != null) unifiedActiveTurns[threadId] = projected.activeTurnId
+        else unifiedActiveTurns.remove(threadId)
+        unifiedApprovals.entries.removeAll { it.value.first == threadId }
+        unifiedApprovals.putAll(projected.approvalDecisions)
+        val existing = sessions[threadId]
+        sessions = sessions + (threadId to SessionState(
+            sessionId = threadId,
+            agent = existing?.agent ?: "codex",
+            events = projected.events,
+            permissions = projected.permissions,
+            status = projected.status,
+            lastActivity = System.currentTimeMillis(),
+        ))
+        persistSessions()
+    }
+
+    @Suppress("UNCHECKED_CAST")
+    private fun handleUnifiedDeviceEvent(payload: Map<String, Any?>) {
+        if (payload["session"] != unifiedSessionId) return
+        val event = payload["event"] as? Map<String, Any?> ?: return
+        val type = event["type"] as? String ?: return
+        val threadId = event["threadId"] as? String ?: return
+        when (type) {
+            "snapshot" -> {
+                val view = event["view"] as? Map<String, Any?> ?: return
+                val rev = (event["revision"] as? Number)?.toInt() ?: 0
+                applyUnifiedSnapshot(threadId, rev, view)
+            }
+            "patches" -> {
+                val baseRev = (event["baseRevision"] as? Number)?.toInt() ?: -1
+                val nextRev = (event["revision"] as? Number)?.toInt() ?: -1
+                val patches = event["patches"] as? List<*> ?: return
+                val current = unifiedLiveViews[threadId]
+                if (current == null || unifiedRevisions[threadId] != baseRev) {
+                    requestUnifiedSnapshot(threadId)
+                    return
+                }
+                var updated: Any? = current
+                try {
+                    for (rawPatch in patches) {
+                        val patch = rawPatch as? Map<String, Any?> ?: continue
+                        updated = UnifiedDesktopViewProjection.applyPatch(updated, patch)
+                    }
+                    val view = updated as? Map<String, Any?> ?: error("invalid patched view")
+                    applyUnifiedSnapshot(threadId, nextRev, view)
+                } catch (_: Exception) {
+                    requestUnifiedSnapshot(threadId)
+                }
+            }
+            "resync" -> requestUnifiedSnapshot(threadId)
+        }
+    }
+
+    @Suppress("UNCHECKED_CAST")
+    private fun requestUnifiedSnapshot(threadId: String) {
+        val client = relayClient ?: return
+        val sess = unifiedSessionId ?: return
+        val targetFp = activePeerFingerprint ?: return
+        viewModelScope.launch(Dispatchers.IO) {
+            val snap = runCatching {
+                client.callDeviceOperation(myFingerprint, targetFp, sess, unifiedCapabilities, "desktop.snapshot", mapOf("threadId" to threadId))
+            }.getOrNull() as? Map<String, Any?> ?: return@launch
+            val view = snap["view"] as? Map<String, Any?> ?: return@launch
+            val rev = (snap["revision"] as? Number)?.toInt() ?: 0
+            withContext(Dispatchers.Main) {
+                if (unifiedSessionId == sess) applyUnifiedSnapshot(threadId, rev, view)
+            }
+        }
+    }
+
+    @Suppress("UNCHECKED_CAST")
+    private fun refreshUnifiedCatalog() {
+        val client = relayClient ?: return
+        val sess = unifiedSessionId ?: return
+        val targetFp = activePeerFingerprint ?: return
+        catalogLoading = true
+        viewModelScope.launch(Dispatchers.IO) {
+            val result = runCatching {
+                client.callDeviceOperation(myFingerprint, targetFp, sess, unifiedCapabilities, "desktop.threads", mapOf("cursor" to null, "projectId" to null))
+            }
+            withContext(Dispatchers.Main) {
+                catalogLoading = false
+                result.onSuccess { raw ->
+                    val map = raw as? Map<*, *> ?: return@onSuccess
+                    val items = map["threads"] as? List<*> ?: emptyList<Any>()
+                    catalog = items.mapNotNull { item ->
+                        val t = item as? Map<*, *> ?: return@mapNotNull null
+                        val id = t["id"] as? String ?: return@mapNotNull null
+                        val rawTs = (t["updatedAt"] as? Number)?.toLong() ?: 0L
+                        val ts = if (rawTs in 1..999_999_999_999L) rawTs * 1000L else rawTs
+                        SessionSummary(
+                            id = id,
+                            title = t["title"] as? String ?: "未命名会话",
+                            agent = "codex",
+                            cwd = t["cwd"] as? String,
+                            updatedAt = ts,
+                            kind = "chat",
+                        )
+                    }.sortedByDescending { it.updatedAt }
+                }.onFailure { err ->
+                    error = err.message
+                }
+            }
+        }
+    }
+
+    @Suppress("UNCHECKED_CAST")
+    private fun subscribeUnifiedThread(threadId: String) {
+        val client = relayClient ?: return
+        val sess = unifiedSessionId ?: return
+        val targetFp = activePeerFingerprint ?: return
+        unifiedSubscribedThreadId = threadId
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching {
+                if ("desktop.control" in unifiedCapabilities) {
+                    client.callDeviceOperation(myFingerprint, targetFp, sess, unifiedCapabilities, "desktop.select", mapOf("threadId" to threadId))
+                }
+                val sub = client.callDeviceOperation(myFingerprint, targetFp, sess, unifiedCapabilities, "desktop.subscribe", mapOf("threadId" to threadId)) as? Map<String, Any?>
+                val snap = sub?.get("snapshot") as? Map<String, Any?>
+                val view = snap?.get("view") as? Map<String, Any?>
+                if (view != null) {
+                    val rev = (snap["revision"] as? Number)?.toInt() ?: 0
+                    withContext(Dispatchers.Main) {
+                        if (unifiedSessionId == sess) applyUnifiedSnapshot(threadId, rev, view)
+                    }
+                }
+            }.onFailure { err ->
+                withContext(Dispatchers.Main) { error = err.message }
+            }
+        }
+    }
+
     /**
      * Open a session that only exists on the Mac. The detail screen reads from
      * `sessions`, so seed a shell entry with what the catalog knows; live events
@@ -845,7 +1072,8 @@ class ArgusViewModel : ViewModel() {
         // Codex can hand back the real history; without this the card only ever
         // showed the seeded title line.
         if (summary.agent == "codex") {
-            requestCodexHistory(summary.id)
+            if (unifiedSessionId != null && "desktop.read" in unifiedCapabilities) subscribeUnifiedThread(summary.id)
+            else requestCodexHistory(summary.id)
         }
     }
 
@@ -855,8 +1083,9 @@ class ArgusViewModel : ViewModel() {
     fun openSession(sessionId: String) {
         setActiveSession(sessionId)
         val session = sessions[sessionId] ?: return
-        if (session.agent == "codex" && !session.historyLoading) {
-            requestCodexHistory(sessionId)
+        if (session.agent == "codex") {
+            if (unifiedSessionId != null && "desktop.read" in unifiedCapabilities) subscribeUnifiedThread(sessionId)
+            else if (!session.historyLoading) requestCodexHistory(sessionId)
         }
     }
 
@@ -958,6 +1187,10 @@ class ArgusViewModel : ViewModel() {
             error = "会话目录未发出：连接未就绪"
             return
         }
+        if (unifiedSessionId != null && "desktop.read" in unifiedCapabilities) {
+            refreshUnifiedCatalog()
+            return
+        }
         catalogLoading = true
         awaitingSessionList = true
         awaitingCodexThreadList = true
@@ -1037,6 +1270,33 @@ class ArgusViewModel : ViewModel() {
     }
 
     fun respondPermission(sessionId: String, requestId: String, optionId: String) {
+        val unifiedMeta = unifiedApprovals[requestId]
+        val sess = unifiedSessionId
+        val targetFp = activePeerFingerprint
+        if (unifiedMeta != null && sess != null && targetFp != null && "desktop.approve" in unifiedCapabilities) {
+            val (threadId, method, decisionMap) = unifiedMeta
+            val decision = decisionMap[optionId] ?: optionId
+            viewModelScope.launch(Dispatchers.IO) {
+                runCatching {
+                    relayClient?.callDeviceOperation(
+                        myFingerprint, targetFp, sess, unifiedCapabilities, "desktop.approval",
+                        mapOf("threadId" to threadId, "requestId" to requestId, "method" to method, "decision" to decision),
+                    )
+                }.onFailure { err ->
+                    withContext(Dispatchers.Main) { error = err.message }
+                }.onSuccess {
+                    withContext(Dispatchers.Main) {
+                        unifiedApprovals.remove(requestId)
+                        val s = sessions[sessionId] ?: return@withContext
+                        sessions = sessions + (sessionId to s.copy(
+                            permissions = s.permissions.filterNot { it.requestId == requestId },
+                            status = "running"
+                        ))
+                    }
+                }
+            }
+            return
+        }
         viewModelScope.launch(Dispatchers.IO) {
             relayClient?.sendPermissionResponse(sessionId, requestId, optionId)
             withContext(Dispatchers.Main) {
@@ -1062,10 +1322,32 @@ class ArgusViewModel : ViewModel() {
         persistSessions()
         armAckTimeout(sessionId)
         val codex = (s?.agent ?: "") == "codex"
+        val sess = unifiedSessionId
+        val targetFp = activePeerFingerprint
+        if (codex && sess != null && targetFp != null && "desktop.control" in unifiedCapabilities) {
+            val mode = if (s?.status == "running" && unifiedActiveTurns[sessionId] != null) "steer" else "send"
+            val messageId = java.util.UUID.randomUUID().toString()
+            viewModelScope.launch(Dispatchers.IO) {
+                runCatching {
+                    relayClient?.callDeviceOperation(
+                        myFingerprint, targetFp, sess, unifiedCapabilities, "desktop.input",
+                        mapOf("threadId" to sessionId, "clientMessageId" to messageId, "text" to text, "mode" to mode),
+                    )
+                }.onSuccess {
+                    withContext(Dispatchers.Main) { onInputAck(sessionId, "started", "") }
+                }.onFailure { err ->
+                    withContext(Dispatchers.Main) {
+                        error = err.message
+                        failPendingAck(sessionId, err.message ?: "发送失败")
+                    }
+                }
+            }
+            return
+        }
         viewModelScope.launch(Dispatchers.IO) {
-            // Codex owns its sessions in app-server, so input can be delivered
-            // into the running thread (and steers it mid-turn). Qoder has no
-            // such protocol; its input goes to Argus for keystroke injection.
+            // Codex active input steers the running turn; idle desktop-owned
+            // input can be durably queued. Qoder has no such protocol, so its
+            // input goes to Argus for keystroke injection.
             val sent = if (codex) relayClient?.sendCodexInput(sessionId, text)
                        else relayClient?.sendUserInput(sessionId, text)
             if (sent != true) {
@@ -1107,11 +1389,26 @@ class ArgusViewModel : ViewModel() {
 
     /** Stop a running Codex turn. Only Codex can be interrupted remotely. */
     fun interruptSession(sessionId: String) {
+        val sess = unifiedSessionId
+        val targetFp = activePeerFingerprint
+        val turnId = unifiedActiveTurns[sessionId]
+        if (sess != null && targetFp != null && turnId != null && "desktop.control" in unifiedCapabilities) {
+            viewModelScope.launch(Dispatchers.IO) {
+                runCatching {
+                    relayClient?.callDeviceOperation(
+                        myFingerprint, targetFp, sess, unifiedCapabilities, "desktop.interrupt",
+                        mapOf("threadId" to sessionId, "turnId" to turnId),
+                    )
+                }.onFailure { err -> withContext(Dispatchers.Main) { error = err.message } }
+            }
+            return
+        }
         viewModelScope.launch(Dispatchers.IO) { relayClient?.interruptCodex(sessionId) }
     }
 
     fun disconnect() {
         userWantsConnection = false
+        clearUnifiedState()
         cancelCatalogRefresh()
         setActiveSession(null)
         channelConnectJob?.cancel()
@@ -1124,6 +1421,7 @@ class ArgusViewModel : ViewModel() {
 
     override fun onCleared() {
         // Flush synchronously: the debounced job dies with the scope.
+        clearUnifiedState()
         persistJob?.cancel()
         catalogRefreshTimeoutJob?.cancel()
         channelConnectJob?.cancel()

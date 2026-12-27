@@ -14,13 +14,14 @@
  */
 
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync, readdirSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { delimiter, join } from "node:path";
 import { StringDecoder } from "node:string_decoder";
 
 /** Where the Codex desktop app keeps its bundled binary. */
 const APP_BUNDLED = "/Applications/ChatGPT.app/Contents/Resources/codex";
+const APP_BUNDLED_NESTED = "/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex";
 const DEFAULT_STARTUP_TIMEOUT_MS = 10_000;
 const DEFAULT_LATE_RESULT_GRACE_MS = 30_000;
 const DEFAULT_SHUTDOWN_GRACE_MS = 500;
@@ -103,7 +104,8 @@ export interface CodexQueuedSubmission {
 
 export interface CodexInputDelivery {
   turnId: string | null;
-  delivery: "queue" | "legacy";
+  delivery: "queue" | "queued" | "legacy";
+  queuedSubmissionId?: string;
 }
 
 class CodexRpcError extends Error {
@@ -252,7 +254,24 @@ export class CodexAppServer {
     const configured = process.env.CODEX_BIN?.trim();
     if (configured && usableBinary(configured)) return configured;
 
-    if (process.platform === "darwin" && usableBinary(APP_BUNDLED)) return APP_BUNDLED;
+    if (process.platform === "darwin") {
+      if (usableBinary(APP_BUNDLED_NESTED)) return APP_BUNDLED_NESTED;
+      if (usableBinary(APP_BUNDLED)) return APP_BUNDLED;
+    }
+
+    if (process.platform === "win32") {
+      // The desktop App installs executable CLI releases outside the Store
+      // package. Use the newest native release, including after an App update.
+      const root = join(process.env.LOCALAPPDATA ?? join(homedir(), "AppData", "Local"), "OpenAI", "Codex", "bin");
+      try {
+        const candidates = readdirSync(root, { withFileTypes: true })
+          .filter(entry => entry.isDirectory())
+          .map(entry => join(root, entry.name, "codex.exe"))
+          .filter(usableBinary)
+          .sort((a, b) => statSync(b).mtimeMs - statSync(a).mtimeMs);
+        if (candidates[0]) return candidates[0];
+      } catch { /* CLI-only installations can still use standalone or PATH. */ }
+    }
 
     const standaloneDir = join(homedir(), ".codex", "packages", "standalone", "current");
     const standaloneNames = process.platform === "win32" ? ["codex.exe"] : ["codex"];
@@ -306,6 +325,7 @@ export class CodexAppServer {
     return spawn(bin, ["app-server", "--listen", "stdio://"], {
       stdio: ["pipe", "pipe", "pipe"],
       detached: false,
+      windowsHide: true,
     });
   }
 
@@ -687,15 +707,12 @@ export class CodexAppServer {
   ): Promise<CodexInputDelivery> {
     const deadline = Date.now() + boundedMs(timeoutMs, 30_000);
     try {
-      return {
-        turnId: await this.startQueuedTurn(
-          threadId,
-          text,
-          clientUserMessageId,
-          remainingBefore(deadline),
-        ),
-        delivery: "queue",
-      };
+      return await this.startQueuedTurn(
+        threadId,
+        text,
+        clientUserMessageId,
+        remainingBefore(deadline),
+      );
     } catch (error) {
       if (!isRpcMethodUnavailable(error)) throw error;
     }
@@ -712,7 +729,7 @@ export class CodexAppServer {
     text: string,
     clientUserMessageId: string,
     timeoutMs: number,
-  ): Promise<string | null> {
+  ): Promise<CodexInputDelivery> {
     const totalMs = boundedMs(timeoutMs, 30_000);
     const deadline = Date.now() + totalMs;
     const cleanupReserve = Math.min(
@@ -749,8 +766,15 @@ export class CodexAppServer {
       if (!turnId) {
         throw new CodexDeliveryError("thread/queue/start 结果不明确，禁止自动重试");
       }
-      return String(turnId);
+      return { turnId: String(turnId), delivery: "queue" };
     } catch (error) {
+      if (queuedSubmissionId && isQueuedStartOwnerRequired(error)) {
+        return {
+          turnId: null,
+          delivery: "queued",
+          queuedSubmissionId,
+        };
+      }
       // If add itself is unavailable there is nothing to clean and the caller
       // may use the legacy path. If start is unavailable, the created item must
       // still be deleted before that fallback is allowed.
@@ -843,6 +867,24 @@ export class CodexAppServer {
     return res?.thread?.id ?? res?.threadId ?? null;
   }
 
+  /** Fork persisted history without resuming or taking ownership of the source. */
+  async forkThread(
+    threadId: string,
+    cwd?: string,
+    timeoutMs = 30_000,
+    onLateThread?: (threadId: string) => void,
+  ): Promise<string | null> {
+    const res = await this.call<any>("thread/fork", {
+      threadId,
+      excludeTurns: true,
+      ...(cwd ? { cwd } : {}),
+    }, timeoutMs, (late) => {
+      const forkedThreadId = late?.thread?.id ?? late?.threadId;
+      if (forkedThreadId) onLateThread?.(String(forkedThreadId));
+    });
+    return res?.thread?.id ?? res?.threadId ?? null;
+  }
+
   async stop(): Promise<void> {
     if (this.stopping) await this.stopping;
     const proc = this.proc;
@@ -868,6 +910,11 @@ function remainingBefore(deadline: number): number {
 
 function isRpcMethodUnavailable(error: unknown): boolean {
   return error instanceof CodexRpcError && Number(error.code) === -32601;
+}
+
+function isQueuedStartOwnerRequired(error: unknown): boolean {
+  return error instanceof CodexRpcError
+    && error.message.toLowerCase().includes("resume the thread before starting a queued message");
 }
 
 function queuedSubmissionIdFrom(value: any): string | null {

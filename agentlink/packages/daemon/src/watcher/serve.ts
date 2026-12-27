@@ -11,6 +11,7 @@ import type { MeshTaskRequestPayload, SecureChannel } from "@agentlink/wire";
 import {
   b64decode,
   fingerprint,
+  frameDeviceReply,
   MeshArtifactRequestPayloadSchema,
   MeshRequestIdSchema,
   MeshResourceListRequestPayloadSchema,
@@ -33,6 +34,7 @@ import { listPeers, loadOrCreateIdentity } from "../store";
 import { createCloudSession, listSessions, startRemoteControl, startSession } from "../sessions";
 import { CodexAppServer } from "../codex-appserver";
 import { QoderAcp } from "../qoder-acp";
+import { createDeviceRuntime, createMultiPeerDeviceRuntime, type PeerDeviceEndpoint } from "../../../desktop-bridge/src/device-runtime";
 import type { MeshService } from "../mesh/service";
 import { createMeshServiceForPeer, loadMeshConfig, meshConfigPath } from "../mesh/config";
 import { MeshApprovalInbox } from "../mesh/approval-inbox";
@@ -47,6 +49,12 @@ import {
 } from "../mesh/watch-capabilities";
 
 interface ServeWatchOptions {
+  device?: {
+    handle(payload: unknown): Promise<unknown>;
+    setEventSink?(sink?: (event: any) => void): void;
+    disconnect?(): Promise<void>;
+    close(): Promise<void>;
+  };
   hookPort?: number;
   mesh?: MeshService;
   meshStrict?: boolean;
@@ -67,14 +75,14 @@ export async function serveWatch(
   chan: SecureChannel,
   opts: ServeWatchOptions = {},
 ): Promise<{ hookServer: HookServer; watcher: TranscriptWatcher; codexWatcher: TranscriptWatcher; stop: () => void }> {
-  const sendPayload = async (payload: unknown): Promise<void> => {
-    conn.send({ op: "chan-data", data: { enc: await chan.seal(payload) } });
+  const sendPayload = async (payload: unknown, online = false): Promise<void> => {
+    conn.send({ op: "chan-data", ...(online ? { delivery: "online" } : {}), data: { enc: await chan.seal(payload) } });
   };
-  const meshModeEnabled = Boolean(opts.mesh) || opts.meshStrict === true;
+  const meshModeEnabled = Boolean(opts.mesh) || opts.meshStrict === true || Boolean(opts.device);
   const capabilities = meshWatchCapabilities(
     meshModeEnabled,
-    opts.meshLegacyControl === true,
-    opts.meshRemoteCodexControl === true,
+    !opts.device && opts.meshLegacyControl === true,
+    !opts.device && opts.meshRemoteCodexControl === true,
   );
   const legacyAgentBridgeEnabled = capabilities.legacyAgentBridge;
 
@@ -188,8 +196,8 @@ export async function serveWatch(
   // sends race and the phone receives streamed text out of order — the chain
   // used to cover only the transcript path.
   let sendChain: Promise<void> = Promise.resolve();
-  const enqueueSendAsync = (payload: unknown): Promise<void> => {
-    const next = sendChain.then(() => sendPayload(payload));
+  const enqueueSendAsync = (payload: unknown, online = false): Promise<void> => {
+    const next = sendChain.then(() => sendPayload(payload, online));
     sendChain = next
       .catch((err) => {
         console.log(`[watch] 推送失败: ${err instanceof Error ? err.message : err}`);
@@ -504,18 +512,30 @@ export async function serveWatch(
     ? "[watch] 已启动：监听 Qoder + Codex transcript + hook server，Ctrl+C 退出"
     : "[mesh] 严格模式已启动：仅处理 Mesh 控制帧，不外发本机 Agent transcript");
 
+  opts.device?.setEventSink?.((event) => {
+    if (stopped || conn.closed) return;
+    try {
+      for (const frame of frameDeviceReply(event)) void enqueueSendAsync(frame, true);
+    } catch {
+      // Oversized or unbound server-pushed event is dropped rather than poisoning the loop;
+      // clients can resync explicitly via desktop.snapshot.
+    }
+  });
+
   // 接收循环：处理手机端回复
   const receiveLoop = (async () => {
-    for (;;) {
+    while (!stopped) {
       let msg;
       try {
-        msg = await conn.wait((m) => m.op === "chan-data", 24 * 3600_000);
+        msg = await conn.wait((m) => m.op === "chan-data" || m.op === "chan-peer-left", 24 * 3600_000);
       } catch {
+        if (stopped || conn.closed) break;
         // 24h idle timeout is normal for long watch runs — keep listening.
         // (This used to escape as an unhandled rejection and kill the loop:
         // approvals silently stopped working while events kept flowing.)
         continue;
       }
+      if (msg.op === "chan-peer-left") { await opts.device?.disconnect?.(); continue; }
       await (async () => {
       try {
         const openedPayload = await chan.open<{
@@ -527,12 +547,25 @@ export async function serveWatch(
           text?: string;
           sessionId?: string;
           cwd?: string;
+          forkFromSessionId?: string;
           /** Which agent a new session should use ("qoder" | "codex"). */
           agent?: string;
           task?: unknown;
           grant?: unknown;
           approval?: unknown;
         }>(msg.data?.enc);
+        if (openedPayload?.kind === "device-hello" || openedPayload?.kind === "device-request") {
+          if (opts.device) {
+            const response = await opts.device.handle(openedPayload);
+            try {
+              for (const frame of frameDeviceReply(response)) await enqueueSendAsync(frame, true);
+            } catch (error) {
+              const reply = response as { requestId?: string; session?: string };
+              await enqueueSendAsync({ kind: "device-reply", requestId: reply.requestId, session: reply.session, error: error instanceof Error ? error.message : "Reply unavailable" }, true);
+            }
+          }
+          return;
+        }
         const remoteCodexCommand = validateBoundedRemoteCodexCommand(openedPayload);
         const normalizedRemoteCodexCommand = remoteCodexCommand.status === "invalid"
           ? undefined
@@ -567,7 +600,18 @@ export async function serveWatch(
         if (payload?.kind && PHONE_COMMANDS.has(payload.kind) && !MESH_COMMANDS.has(payload.kind)) {
           console.log(`[watch] 收到手机指令: ${payload.kind}`);
         }
-        if (remoteCodexCommand.status === "expired") {
+        if (Object.hasOwn(openedPayload, "forkFromSessionId")
+            && remoteCodexCommand.status === "invalid") {
+          await sendPayload({
+            kind: "codex-error",
+            code: "invalid-codex-fork-source",
+            note: "forkFromSessionId is valid only on a bounded Codex new-session command",
+            timedOut: false,
+            timedOutStage: "watcher",
+            retryable: false,
+            ...controlReply,
+          });
+        } else if (remoteCodexCommand.status === "expired") {
           await sendPayload({
             kind: "codex-error",
             note: "request expired in watcher queue",
@@ -770,7 +814,8 @@ export async function serveWatch(
             const srv = await withinDeadline(codexControl(), deadlineAt);
             const active = activeTurns.get(payload.sessionId);
             let steered = false;
-            let delivery: "queue" | "legacy" = "queue";
+            let delivery: "queue" | "queued" | "legacy" = "queue";
+            let queuedSubmissionId: string | undefined;
             if (active) {
               // Mid-turn: steer instead of queueing a second turn.
               try {
@@ -790,17 +835,21 @@ export async function serveWatch(
                 remainingMs(deadlineAt),
               );
               delivery = result.delivery;
+              queuedSubmissionId = result.queuedSubmissionId;
               if (result.turnId) activeTurns.set(payload.sessionId, result.turnId);
             }
             const reply = {
               kind: "input-ack",
               sessionId: payload.sessionId,
-              status: "running",
+              status: delivery === "queued" ? "queued" : "running",
               note: steered
                 ? "已插话到进行中的回合"
+                : delivery === "queued"
+                  ? "已持久保存到 Codex 桌面队列"
                 : delivery === "queue"
                   ? "已通过 Codex 队列发送到会话"
                   : "已通过兼容模式发送到 Codex 会话",
+              ...(queuedSubmissionId ? { queuedSubmissionId } : {}),
               ...controlReply,
             };
             if (controlRequestId) {
@@ -855,6 +904,7 @@ export async function serveWatch(
         } else if (payload?.kind === "new-session" && payload.text) {
           const wantCodex = payload.agent === "codex";
           const cwd = payload.cwd ?? homedir();
+          const sessionCwd = payload.forkFromSessionId ? (payload.cwd ?? "") : cwd;
           const prompt = payload.text;
           let r: { ok: boolean; note: string; sessionId?: string };
           if (wantCodex) {
@@ -890,7 +940,7 @@ export async function serveWatch(
             try {
               const srv = await withinDeadline(codexControl(), deadlineAt);
               if (stopped) throw new Error("watcher 已停止");
-              const threadId = await srv.startThread(cwd, remainingMs(deadlineAt), controlRequestId ? (lateThreadId) => {
+              const onLateThread = controlRequestId ? (lateThreadId: string) => {
                 if (stopped) return;
                 void enqueueSendAsync({
                   kind: "input-ack",
@@ -900,15 +950,31 @@ export async function serveWatch(
                   lateAfterTimeout: true,
                   ...controlReply,
                 });
-              } : undefined);
-              if (!threadId) throw new Error("thread/start 未返回 threadId");
+              } : undefined;
+              const threadId = payload.forkFromSessionId
+                ? await srv.forkThread(
+                    payload.forkFromSessionId,
+                    payload.cwd,
+                    remainingMs(deadlineAt),
+                    onLateThread,
+                  )
+                : await srv.startThread(cwd, remainingMs(deadlineAt), onLateThread);
+              if (!threadId) {
+                throw new Error(`${payload.forkFromSessionId ? "thread/fork" : "thread/start"} 未返回 threadId`);
+              }
               createdThreadId = threadId;
               if (Date.now() >= deadlineAt) {
                 throw new Error("app-server deadline exceeded before initial turn");
               }
               const turnId = await srv.startTurn(threadId, prompt, remainingMs(deadlineAt));
               if (turnId) activeTurns.set(threadId, turnId);
-              r = { ok: true, note: `已在 ${cwd} 新建 Codex 会话`, sessionId: threadId };
+              r = {
+                ok: true,
+                note: payload.forkFromSessionId
+                  ? "已从指定会话派生 Codex 会话"
+                  : `已在 ${cwd} 新建 Codex 会话`,
+                sessionId: threadId,
+              };
             } catch (e) {
               if (controlRequestId) {
                 await sendPayload(codexErrorReply(e, controlReply, createdThreadId));
@@ -922,7 +988,7 @@ export async function serveWatch(
                 kind: "session-started",
                 sessionId: newId,
                 agent: "codex",
-                cwd,
+                cwd: sessionCwd,
                 prompt,
                 ...controlReply,
               });
@@ -1100,6 +1166,8 @@ export async function serveWatch(
 
   const stop = () => {
     stopped = true;
+    opts.device?.setEventSink?.(undefined);
+    void opts.device?.close();
     watcher.stop();
     codexWatcher.stop();
     hookServer.stop();
@@ -1170,15 +1238,101 @@ export async function runWatch(opts: { hookPort?: number } = {}): Promise<void> 
   const peers = Object.values(listPeers());
   if (peers.length === 0) throw new Error("尚未配对任何设备，请先运行 pair");
 
-  const peer = peers.sort((a, b) => b.pairedAt - a.pairedAt)[0];
-  const conn = await WsConn.connect(process.env.AGENTLINK_RELAY ?? "ws://127.0.0.1:8787/ws");
+  const relayUrl = process.env.AGENTLINK_RELAY ?? "ws://127.0.0.1:8787/ws";
+  const selectedPeer = process.env.AGENTLINK_PEER;
+
+  // Multi-peer concurrent runtime: when ARGUS_DEVICE_CAPABILITIES is enabled
+  // and AGENTLINK_PEER is not pinned to a single peer, serve all granted paired
+  // peers concurrently over independent 2-endpoint encrypted relay channels
+  // sharing a single DesktopBridge, DeviceJournal, and AppView coordinator.
+  if (!selectedPeer && process.env.ARGUS_DEVICE_CAPABILITIES) {
+    const hub = createMultiPeerDeviceRuntime()!;
+    const grantedIds = hub.configuredPeerIds();
+    if (grantedIds.length === 0) {
+      await hub.close();
+      throw new Error("No paired peer has capabilities granted in ARGUS_DEVICE_CAPABILITIES");
+    }
+    const peerById = new Map(peers.map((p) => [p.fingerprint, p]));
+    let shuttingDown = false;
+    const activeStops = new Map<string, () => void>();
+    const activeConns = new Map<string, WsConn>();
+
+    const serveOnePeer = async (peerId: string): Promise<void> => {
+      const peer = peerById.get(peerId);
+      if (!peer) return;
+      let backoffMs = 1_000;
+      while (!shuttingDown) {
+        let conn: WsConn | undefined;
+        let watcherStop: (() => void) | undefined;
+        const endpoint: PeerDeviceEndpoint = hub.forPeer(peerId);
+        try {
+          conn = await WsConn.connect(relayUrl);
+          activeConns.set(peerId, conn);
+          const chan = await joinChan(conn, b64decode(peer.longTermKey));
+          backoffMs = 1_000;
+          console.log(`[device-hub] 已连接对端 ${peer.deviceName} [${peerId}]`);
+          const closed = new Promise<void>((resolve) => {
+            conn!.onClose = () => resolve();
+          });
+          const served = await serveWatch(conn, chan, {
+            ...opts,
+            disableHookServer: true,
+            device: {
+              handle: (raw) => endpoint.handle(raw),
+              setEventSink: (sink) => endpoint.setEventSink(sink),
+              disconnect: () => endpoint.disconnect(),
+              // Closing an individual watch connection only disconnects that peer's
+              // session; the shared hub stays alive for all other peers.
+              close: () => endpoint.disconnect(),
+            },
+          });
+          watcherStop = served.stop;
+          activeStops.set(peerId, served.stop);
+          await closed;
+        } catch (error) {
+          if (!shuttingDown) {
+            console.log(`[device-hub] 对端 ${peer.deviceName} [${peerId}] 连接中断: ${error instanceof Error ? error.message : error}`);
+          }
+        } finally {
+          watcherStop?.();
+          activeStops.delete(peerId);
+          conn?.close();
+          activeConns.delete(peerId);
+          await endpoint.disconnect().catch(() => {});
+        }
+        if (!shuttingDown) {
+          await new Promise((resolve) => setTimeout(resolve, backoffMs));
+          backoffMs = Math.min(backoffMs * 2, 30_000);
+        }
+      }
+    };
+
+    const shutdown = () => {
+      if (shuttingDown) return;
+      shuttingDown = true;
+      for (const stop of activeStops.values()) stop();
+      for (const conn of activeConns.values()) conn.close();
+      void hub.close().finally(() => process.exit(0));
+    };
+    process.on("SIGINT", shutdown);
+    process.on("SIGTERM", shutdown);
+    process.stdout.write(JSON.stringify({ type: "status", connection: "connecting", peers: grantedIds.length }) + "\n");
+    console.log(`[device-hub] 多设备并发模式启动：${grantedIds.length} 个已授权对端`);
+    await Promise.all(grantedIds.map((id) => serveOnePeer(id)));
+    return;
+  }
+
+  const peer = selectedPeer ? peers.find(peer => peer.fingerprint === selectedPeer) : peers.sort((a, b) => b.pairedAt - a.pairedAt)[0];
+  if (!peer) throw new Error("Requested paired device not found");
+  const device = createDeviceRuntime(peer.fingerprint);
+  const conn = await WsConn.connect(relayUrl);
   // Relay drop used to be invisible: no reconnect, stale channel-ready in the
   // menu bar, and every push turning into an unhandled rejection. Exit loudly
   // instead — the GUI treats daemon exit as disconnected and can restart it.
   conn.onClose = () => {
     process.stdout.write(JSON.stringify({ type: "status", connection: "disconnected" }) + "\n");
     console.log("[watch] relay 连接断开，退出");
-    process.exit(1);
+    void (device?.close() ?? Promise.resolve()).finally(() => process.exit(1));
   };
   const longTermKey = b64decode(peer.longTermKey);
   const chan = await joinChan(conn, longTermKey);
@@ -1206,6 +1360,7 @@ export async function runWatch(opts: { hookPort?: number } = {}): Promise<void> 
 
   const { stop } = await serveWatch(conn, chan, {
     ...opts,
+    device,
     mesh,
     meshStrict,
     meshLegacyControl,

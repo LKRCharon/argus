@@ -5,6 +5,7 @@
 
 import {
   PairingSession,
+  DeviceReplyAssembler,
   SecureChannel,
   b64decode,
   b64encode,
@@ -51,6 +52,10 @@ export class RelayClient {
     timer: number;
   }[] = [];
   private chan: SecureChannel | null = null;
+  private sendChain: Promise<void> = Promise.resolve();
+  private receiveChain: Promise<void> = Promise.resolve();
+  private assembler = new DeviceReplyAssembler();
+  onDevicePayload?: (payload: any) => void;
 
   onAgentEvent?: (e: AgentEvent) => void;
   onPermissionRequest?: (r: PermissionRequest) => void;
@@ -83,7 +88,7 @@ export class RelayClient {
       return;
     }
     if (msg.op === "chan-data" && this.chan) {
-      void this.handleChanData(msg);
+      this.receiveChain = this.receiveChain.then(() => this.handleChanData(msg)).catch(() => {});
     } else {
       this.queue.push(msg);
     }
@@ -91,7 +96,11 @@ export class RelayClient {
 
   private async handleChanData(msg: Msg): Promise<void> {
     try {
-      const payload = await this.chan!.open<any>(msg.data?.enc);
+      let payload = await this.chan!.open<any>(msg.data?.enc);
+      if (payload?.kind === "device-chunk") { payload = this.assembler.accept(payload); if (!payload) return; }
+      if (payload?.kind === "device-ready" || payload?.kind === "device-reply" || payload?.kind === "device-event") {
+        this.onDevicePayload?.(payload); return;
+      }
       if (payload?.kind === "agent-event") {
         this.onAgentEvent?.({
           sessionId: payload.sessionId,
@@ -203,6 +212,7 @@ export class RelayClient {
   }
 
   disconnect(): void {
+    this.assembler.clear();
     try {
       this.ws?.close();
     } catch {
@@ -211,5 +221,17 @@ export class RelayClient {
     this.ws = null;
     this.chan = null;
     this.onConnectionChange?.("disconnected");
+  }
+
+  sendDevicePayload(payload: unknown): Promise<void> {
+    const ws = this.ws, chan = this.chan;
+    const next = this.sendChain.then(async () => {
+      if (!ws || ws !== this.ws || ws.readyState !== WebSocket.OPEN || !chan || ws.bufferedAmount > 65536) throw new Error("Device disconnected or backpressured; not queued");
+      const enc = await chan.seal(payload);
+      if (ws !== this.ws || ws.readyState !== WebSocket.OPEN) throw new Error("Device disconnected; delivery unknown");
+      ws.send(JSON.stringify({ op: "chan-data", delivery: "online", data: { enc } }));
+    });
+    this.sendChain = next.catch(() => {});
+    return next;
   }
 }
