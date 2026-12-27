@@ -154,8 +154,8 @@ export class Routing {
     const primary = find(a.primary), backup = find(a.backup);
     const active = () => check(this.desk.state().active[a.tool] === primary.id, "主用配置已变化，请刷新后重新选择。");
     active();
-    check(primary.id !== backup.id && primary.protocol === backup.protocol,
-      "备用必须是另一份同协议配置。");
+    check(primary.id !== backup.id && (state.gateway?.links[a.tool] || primary.protocol === backup.protocol),
+      "直连时请使用另一份同协议配置。跨协议切换需先接入网关。");
     const change = this.desk.plan({ op: "switch", id: backup.id, tool: a.tool }, version);
     return {
       title: "启用自动切换 · " + a.tool, paths: change.paths,

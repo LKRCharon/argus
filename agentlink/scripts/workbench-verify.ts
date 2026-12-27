@@ -57,7 +57,7 @@ function fixture(t: Tool, model: string, answer: string) {
 }
 
 async function verify(t: Tool) {
-  const [protocol, alias, binary, ...args] = specs[t];
+  const [, alias, binary, ...args] = specs[t];
   const executable = Bun.which(binary);
   assert(executable, "Install " + binary + " on PATH or select another client.");
   const home = realpathSync(mkdtempSync(join(tmpdir(), "argus-client-")));
@@ -70,19 +70,46 @@ async function verify(t: Tool) {
   }
   const desk = new Workbench(roots(home)), api = new LocalApi(desk);
   const received = new Set<string>();
-  const servers = ["A", "B"].map((name, index) => {
-    const key = "sk-fixture-" + t + "-" + name, model = index ? "alternate-" + alias : alias;
+  const order: Tool[] = ["codex", "claude", "dsh", "agy"];
+  const route: Tool[] = toolTurn ? ["codex", "claude", "dsh"] : cross ? [t, ...order.filter(x => x !== t), t] : [t, t];
+  const servers = route.map((target, index) => {
+    const name = String.fromCharCode(65 + index);
+    const [protocol, targetModel] = specs[target];
+    const key = "sk-fixture-" + t + "-" + name, model = target === t && index ? "alternate-" + alias : targetModel;
     const server = Bun.serve({
       hostname: "127.0.0.1", port: 0, development: false,
       async fetch(req) {
-        const body = await req.json() as { model?: string };
+        const body = await req.json() as { model?: string; messages?: any[]; tools?: any[] };
         const path = new URL(req.url).pathname;
         const h = req.headers;
-        if ((t === "agy" ? !path.includes("/models/" + model + ":") : body.model !== model) ||
+        if ((target === "agy" ? !path.includes("/models/" + model + ":") : body.model !== model) ||
           !(h.get("authorization") === "Bearer " + key || h.get("x-api-key") === key || h.get("x-goog-api-key") === key))
           return new Response(null, { status: 400 });
+        if (toolTurn && index === 2) {
+          const call = body.messages?.find(m => m.role === "assistant" && m.tool_calls)?.tool_calls[0];
+          const result = body.messages?.find(m => m.role === "tool");
+          if (call?.id !== "toolu_fixture" || call.function.name !== "argus_fixture" ||
+            JSON.parse(call.function.arguments).n !== 7 || result?.tool_call_id !== call.id ||
+            !result.content.includes("fixture-result-7")) return new Response(null, { status: 422 });
+        } else if (index && !JSON.stringify(body).includes("OK-" + String.fromCharCode(64 + index)))
+          return new Response(null, { status: 422 });
         received.add(name);
-        return fixture(t, model, "OK-" + name);
+        if (toolTurn && index === 1) {
+          if (!body.tools?.some(tool => tool.name === "argus_fixture" && tool.input_schema?.properties?.n))
+            return new Response(null, { status: 422 });
+          const events = [
+            { type: "message_start", message: { type: "message", role: "assistant", content: [], usage: { input_tokens: 15 } } },
+            { type: "content_block_start", index: 0, content_block: { type: "tool_use", id: "toolu_fixture", name: "argus_fixture", input: {} } },
+            { type: "content_block_delta", index: 0, delta: { type: "input_json_delta", partial_json: '{"n":' } },
+            { type: "content_block_delta", index: 0, delta: { type: "input_json_delta", partial_json: "7}" } },
+            { type: "content_block_stop", index: 0 },
+            { type: "message_delta", delta: { stop_reason: "tool_use" }, usage: { output_tokens: 4 } },
+            { type: "message_stop" },
+          ];
+          return new Response(events.map(v => "event: " + v.type + "\ndata: " + JSON.stringify(v) + "\n\n").join(""),
+            { headers: { "Content-Type": "text/event-stream" } });
+        }
+        return fixture(target, model, "OK-" + name);
       },
     });
     const url = server.url.origin + (protocol === "responses" || protocol === "chat" ? "/v1" : "");
@@ -90,8 +117,8 @@ async function verify(t: Tool) {
   });
   try {
     desk.plan({ op: "import", profiles: servers.map(s => s.profile) }).run();
-    const [a, b] = desk.state().providers;
-    desk.plan({ op: "gateway-bind", tool: t, id: a.id }).run();
+    const providers = desk.state().providers;
+    desk.plan({ op: "gateway-bind", tool: t, id: providers[0].id }).run();
     const proxy = "http://127.0.0.1:1", local = "127.0.0.1,localhost";
     const child = Bun.spawn([executable, ...args], {
       cwd, stdin: "pipe", stdout: "pipe", stderr: "ignore",
@@ -113,12 +140,27 @@ async function verify(t: Tool) {
     }
     function event(v: any) {
       assert(!v.error, "Client protocol error");
-      if (t === "codex" && v.id === 1) {
+      if (toolTurn && v.method === "item/tool/call") {
+        // A pure fixture registered by this test. Never answer permission
+        // prompts or dispatch a command to the host.
+        assert(round === 1 && v.params.threadId === session && v.params.tool === "argus_fixture" &&
+          v.params.callId === "toolu_fixture" && v.params.arguments?.n === 7 && received.has("B"));
+        const change = desk.plan({ op: "switch", tool: t, id: providers[++round].id });
+        assert.equal(change.paths.length, 0);
+        change.run();
+        send({ jsonrpc: "2.0", id: v.id, result: {
+          success: true, contentItems: [{ type: "inputText", text: "fixture-result-7" }],
+        } });
+        return;
+      }
+      if (t === "codex" && !v.method && v.id === 1) {
         send({ method: "initialized" });
-        rpc(2, "thread/start", { cwd, sandbox: "read-only", ephemeral: true });
+        rpc(2, "thread/start", { cwd, sandbox: "read-only", ephemeral: true,
+          ...(toolTurn && { dynamicTools: [{ type: "function", name: "argus_fixture", description: "Synthetic test fixture",
+            inputSchema: { type: "object", properties: { n: { type: "integer" } }, required: ["n"] }, deferLoading: false }] }) });
       }
       if (t === "dsh" && v.id === 1) rpc(2, "session/new", { cwd, mcpServers: [] });
-      if ((t === "codex" || t === "dsh") && v.id === 2) {
+      if ((t === "codex" || t === "dsh") && !v.method && v.id === 2) {
         session = t === "codex" ? v.result.thread.id : v.result.sessionId;
         prompt();
       }
@@ -127,27 +169,29 @@ async function verify(t: Tool) {
         if (session) assert.equal(id, session, "client opened a different conversation");
         session = id;
       }
-      const name = round ? "B" : "A";
+      const name = providers[round].name;
       if (JSON.stringify(v).includes("OK-" + name)) answered = true;
       const done = t === "codex" ? v.method === "turn/completed" : t === "dsh" ? v.id === 3 + round :
         t === "agy" ? v.event === "result" : v.type === "result";
       if (!done) return;
-      assert(session && answered && received.has(name), "Missing fixture reply on turn " + (round + 1));
-      if (++round === 2) return;
-      const plan = desk.plan({ op: "switch", tool: t, id: b.id });
+      assert(session && answered && received.has(name),
+        t + " missing " + providers[round].protocol + " fixture reply on turn " + (round + 1));
+      if (++round === route.length) return;
+      const plan = desk.plan({ op: "switch", tool: t, id: providers[round].id });
       assert.equal(plan.paths.length, 0);
       plan.run();
       answered = false;
       prompt();
     }
     try {
-      if (t === "codex") rpc(1, "initialize", { clientInfo: { name: "argus-fixture", version: "0.0.1" } });
+      if (t === "codex") rpc(1, "initialize", { clientInfo: { name: "argus-fixture", version: "0.0.1" },
+        ...(toolTurn && { capabilities: { experimentalApi: true } }) });
       else if (t === "dsh") rpc(1, "initialize", { protocolVersion: 1, clientCapabilities: {} });
       else prompt();
       let buffer = "";
       const decoder = new TextDecoder();
       const reader = child.stdout.getReader();
-      outer: while (round < 2) {
+      outer: while (round < route.length) {
         const chunk = await reader.read();
         if (chunk.done) break;
         buffer += decoder.decode(chunk.value, { stream: true });
@@ -156,11 +200,11 @@ async function verify(t: Tool) {
           const line = buffer.slice(0, newline).trim();
           buffer = buffer.slice(newline + 1);
           if (line.startsWith("{")) event(JSON.parse(line));
-          if (round === 2) break outer;
+          if (round === route.length) break outer;
         }
       }
-      assert.equal(round, 2, t + " closed or timed out before two replies");
-      console.log(t + " passed · one process, one conversation, two upstreams");
+      assert.equal(round, route.length, t + " closed or timed out before all replies");
+      console.log(t + " passed · one process, one conversation · " + providers.map(p => p.protocol).join(" → "));
     } finally {
       clearTimeout(timer);
       child.kill();
@@ -173,5 +217,7 @@ async function verify(t: Tool) {
   }
 }
 
-const requested = process.argv.slice(2);
+const cross = process.argv.includes("--cross");
+const toolTurn = process.argv.includes("--tool-turn");
+const requested = toolTurn ? ["codex"] : process.argv.slice(2).filter(v => v !== "--cross");
 for (const t of requested.length ? requested.map(v => tool.parse(v)) : tools) await verify(t);

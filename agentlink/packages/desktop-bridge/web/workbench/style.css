@@ -251,6 +251,8 @@ input[type=checkbox] { width: 15px; height: 15px; accent-color: var(--accent) }
 .pulse .ico, .pulse b { color: var(--ok) }
 .pulse span { padding-left: 14px; margin-left: 6px; border-left: 1px solid var(--line) }
 .gateway p { margin: 13px 0 0 }
+.conversion { display: inline-block; margin-left: 7px; padding: 1px 6px; vertical-align: 1px;
+  border-radius: 5px; font-weight: 550; line-height: 1.6; font-size: 11px; color: var(--accent); background: var(--wash) }
 .meterRow { display: grid; grid-template-columns: minmax(0,1.25fr) minmax(0,1fr) minmax(96px,.7fr) 135px; font-variant-numeric: tabular-nums }
 .meterRow.selected { background: #f8f9ff; box-shadow: inset 3px 0 var(--accent) }
 .meterRow > div { min-width: 0 }

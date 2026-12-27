@@ -11,7 +11,7 @@ type Change = { path: string; before: string | null; after: string | null };
 type Undo = { id: string; when: number; label: string; files: Change[]; resources: Resource[];
   gateway?: GatewaySettings | null };
 export type State = { profiles: Saved[]; resources: Resource[]; history: Undo[]; pending?: Change[];
-  gateway?: GatewaySettings; rates?: Record<string, Pricing> };
+  gateway?: GatewaySettings; rates?: Record<string, Pricing>; attachments?: Record<string, Change[]> };
 
 export function guard(path: string) {
   const root = parse(path).root;
@@ -158,6 +158,13 @@ export class Vault {
           next.history.unshift({ id: randomUUID(), when: Date.now(), label, files, resources: current.state.resources,
             ...(routeChange ? { gateway: current.state.gateway ?? null } : {}) });
           next.history = next.history.slice(0, 15);
+        }
+        // Keep one pre-attachment copy per token even after many route-only
+        // changes. Undoing a detach can still need it. Never expose it to UI.
+        if (next.attachments) {
+          const retained = new Set([next.gateway, ...next.history.map(h => h.gateway)]
+            .flatMap(g => Object.values(g?.links ?? {}).map(b => b.token)));
+          for (const key of Object.keys(next.attachments)) if (!retained.has(key)) delete next.attachments[key];
         }
         if (files.length) {
           revision = this.save({ ...current.state, pending: files }, revision);

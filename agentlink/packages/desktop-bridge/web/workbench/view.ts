@@ -73,7 +73,7 @@ function picker(s: State, t: Tool) {
 function providers(s: State, t: Tool, all: boolean) {
   const profile = (key: Tool) => s.providers.find(p => p.id === s.active[key]);
   const link = s.links[t];
-  const p = profile(t), enabled = s.providers.filter(v => link ? link.protocol === v.protocol : accepts[t].includes(v.protocol));
+  const p = profile(t), enabled = s.providers.filter(v => link || accepts[t].includes(v.protocol));
   const warning = s.active[t] === "error";
   const rows = (all ? s.providers : enabled).map(v => {
     const selected = p?.id === v.id;
@@ -83,7 +83,8 @@ function providers(s: State, t: Tool, all: boolean) {
       <div class="label"><strong>${h(v.name)}</strong><small>${h(v.host)}</small></div>
       <div class="model"><code>${h(v.model)}</code><small>${protocols[v.protocol]}</small></div>
       <div class="end">${selected ? `<span class="chip">${i(Check)}已配置</span>` : enabled.includes(v) ?
-        button("switch", link ? "热切换" : "切换", ArrowRight, "swap", v.id) : '<small>不兼容</small>'}
+        button("switch", link ? "热切换" : "切换", ArrowRight, "swap", v.id) :
+        button("gateway-bind", "接入网关", Router, "swap", v.id)}
         ${used.length ? `<span class="icon muted" title="${used.map(k => names[k]).join(" · ")}">${i(LockKeyhole)}</span>` : button("forget", "移除", Trash2, "icon quiet danger", v.id)}</div></div>`;
   }).join("");
   return `${picker(s, t)}
@@ -108,7 +109,9 @@ function gateway(s: State, t: Tool) {
   const { live, month, totals, port } = s.gateway;
   const link = s.links[t], current = s.providers.find(v => v.id === link?.id);
   const stats = live[t], drift = link && s.active[t] !== link.id;
-  const choices = s.providers.filter(v => link ? v.protocol === link.protocol : accepts[t].includes(v.protocol));
+  const direct = (v: State["providers"][number]) => link ? v.protocol === link.protocol : accepts[t].includes(v.protocol);
+  const choices = [...s.providers].sort((a, b) => Number(direct(b)) - Number(direct(a)));
+  const converting = link && current && link.protocol !== current.protocol;
   const integer = (n: number) => n.toLocaleString("zh-CN");
   const rows = choices.map(v => {
     const used = totals.find(u => u.profile === v.id), cap = s.rates[v.id]?.requests;
@@ -117,7 +120,8 @@ function gateway(s: State, t: Tool) {
     const coverage = used?.priced ? "已估算 " + used.priced + "/" + requests : used?.measured ? "未设费率" : "暂无用量";
     const tokens = used?.measured ? integer(used.input) + " 入 · " + integer(used.output) + " 出" : "用量未知";
     return `<div class="row meterRow ${selected ? "selected" : ""}">
-      <div class="label"><strong>${h(v.name)}</strong><small>${h(v.model)} · ${protocols[v.protocol]}</small></div>
+      <div class="label"><strong>${h(v.name)}${direct(v) ? "" : '<span class="conversion">跨协议</span>'}</strong>
+        <small title="${h(v.model)} · ${protocols[v.protocol]}">${h(v.model)} · ${protocols[v.protocol]}</small></div>
       <div><strong>${integer(requests)}${cap ? " / " + integer(cap) : ""} 次</strong>
         <small title="${h(tokens)}">${h(tokens)}${used?.errors ? " · " + used.errors + " 异常" : ""}</small>
         ${cap ? `<progress aria-label="本月请求数" value="${Math.min(requests, cap)}" max="${cap}"></progress>` : ""}</div>
@@ -130,19 +134,21 @@ function gateway(s: State, t: Tool) {
   const last = stats.last ? "HTTP " + stats.status + " · " + integer(stats.ms!) + " ms" : "等待请求";
   const detail = drift ? "工具文件已改变，请先核对本机地址和令牌。网关仍按已保存的路由接收请求。" :
     link ? "首次接入请重新加载工具。" + (t === "dsh" ? "在 DSH 选择 argus 模型。" : "") +
-      "之后同协议切换从下次请求生效。在途回复不受影响。" :
+      (converting ? "已转换文本和函数工具。图片、托管搜索及私有推理状态不跨协议传递。" :
+        "切换上游从下次请求生效。在途回复不受影响。") :
       "在下方选择配置接入，重新加载一次工具。使用期间请保持 Argus 运行。";
   return picker(s, t) + `<div class="sheet route gateway">
     <div class="routeHeading"><h2>${names[t]}</h2><span class="chip ${link && !drift ? "" : "idle"}">${drift ? "待检查" : link ? "热切换" : "未接入"}</span>
     <div class="spacer"></div>${s.demo && link ? button("gateway-demo", "模拟请求", Zap) : ""}
-    ${link && !drift ? button("gateway-unbind", "恢复直连") : ""}</div>
-    <div class="pair"><div><small>本机入口</small><b>${h(link?.model ?? "等待接入")}</b>
+    ${link && !drift ? button("gateway-unbind", current && !accepts[t].includes(current.protocol) ? "解除接入" : "恢复直连") : ""}</div>
+    <div class="pair"><div><small>本机入口${link ? " · " + protocols[link.protocol] : ""}</small><b>${h(link?.model ?? "等待接入")}</b>
       <code>${h(link?.url ?? "127.0.0.1:" + port)}</code></div>${i(ArrowRight)}
-      <div><small>实际供应商 · ${h(current?.host ?? "未选择")}</small>
-      <b>${h(current?.name ?? "选择下方配置")}</b><code>${h(current?.model ?? "—")}</code></div></div>
+      <div><small>上游${current ? " · " + protocols[current.protocol] : ""}</small>
+      <b>${h(current?.name ?? "选择下方配置")}${converting ? '<span class="conversion">跨协议</span>' : ""}</b>
+      <code>${current ? h(current.model) + " · " + h(current.host) : "—"}</code></div></div>
     <div class="pulse">${i(Activity)}<b>${stats.active}</b> 进行中 <span>本次服务 ${integer(stats.requests)} 次</span>
       <span>${last}${stats.last ? " · " + date(stats.last) : ""}</span></div><p>${detail}</p></div>
-    <div class="sectionTitle"><h2>${link ? "同协议上游" : "可接入配置"}</h2><small>${month} UTC · 各工具合计</small>
+    <div class="sectionTitle"><h2>${link ? "切换上游" : "可接入配置"}</h2><small>${month} UTC · 各工具合计</small>
       <div class="spacer"></div>${button("add", "添加供应商", Plus)}</div>
     <div class="sheet">${rows || blank(Router, "暂无兼容配置", "先在供应商页读取本机配置，或手动添加。",
       button("nav", "前往供应商", ArrowRight, "", "providers"))}</div>
@@ -152,7 +158,7 @@ function gateway(s: State, t: Tool) {
 function routing(s: State, t: Tool) {
   const policy = s.policies.find(w => w.tool === t);
   const primary = s.providers.find(p => p.id === s.active[t]);
-  const compatible = s.providers.filter(p => accepts[t].includes(p.protocol));
+  const compatible = s.providers.filter(p => s.links[t] || accepts[t].includes(p.protocol));
   const backup = compatible.find(p => p.id === policy?.backup);
   const watching = policy?.status === "watching";
   const labels = { ready: "已列出模型", unlisted: "未列出模型", denied: "鉴权失败", limited: "请求受限",

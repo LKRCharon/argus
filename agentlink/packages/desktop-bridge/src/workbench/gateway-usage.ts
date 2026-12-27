@@ -76,6 +76,9 @@ export class UsageReader {
     if (!value || value === "[DONE]") return;
     let obj;
     try { obj = JSON.parse(value); } catch { return; }
+    this.observe(obj);
+  }
+  observe(obj: any) {
     if (obj?.error || obj?.type === "response.failed" || obj?.type === "error") this.failed = true;
     const u = obj?.response?.usage ?? obj?.usage ?? obj?.message?.usage ?? obj?.usageMetadata;
     if (!u || typeof u !== "object") return;
