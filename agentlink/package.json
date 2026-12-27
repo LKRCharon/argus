@@ -14,6 +14,8 @@
     "mcp": "bun run --filter @agentlink/daemon mcp",
     "mcp:proxy": "bun run --filter @agentlink/daemon mcp:proxy",
     "dev": "bun run --filter @agentlink/app dev",
+    "chatgpt": "bun --no-env-file packages/chatgpt/src/launcher.ts",
+    "c2c": "bun --no-env-file packages/chatgpt/src/launcher.ts",
     "build:app": "bun run --filter @agentlink/app build",
     "desktop:web": "bun run packages/desktop-bridge/src/server.ts",
     "desktop:build": "bun build packages/desktop-bridge/web/app.ts --target browser --outfile packages/desktop-bridge/web/app.js --minify && bun build packages/desktop-bridge/gateway-web/login.ts --target browser --outfile packages/desktop-bridge/gateway-web/login.js --minify && bun build packages/desktop-bridge/src/collaboration-mcp.ts --target bun --outfile packages/desktop-bridge/dist/collaboration-mcp.js",

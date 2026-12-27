@@ -31,6 +31,20 @@ jobs:
         # release.sh 수동 단계의 몫이고, CI는 컴파일·테스트·CLI 동작만 본다.)
         run: ARGUS_SIGN_ID=- ./scripts/smoke.sh
 
+      - name: Set up Bun for the native ChatGPT command
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: '1.3.14'
+
+      - name: Exercise the installed Argus CLI on a disposable project
+        working-directory: agentlink
+        env:
+          CODEX_HOME: ${{ runner.temp }}/argus-codex
+        run: |
+          bun install --frozen-lockfile
+          bun run chatgpt install --codex-home
+          ../build/Argus.app/Contents/MacOS/Argus chatgpt demo --json
+
   android:
     name: Android debug build
     runs-on: ubuntu-latest

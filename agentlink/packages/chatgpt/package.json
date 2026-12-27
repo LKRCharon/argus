@@ -1,0 +1,9 @@
+{
+  "name": "@agentlink/chatgpt",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "dependencies": {
+    "codex-with-chatgpt": "https://codeload.github.com/XiaoDuoYa/codex-with-chatgpt/tar.gz/535a07dbb7aee887924c53767d985c09d405319d"
+  }
+}

@@ -18,6 +18,7 @@ enum CLI {
         case "keep":    return KeepCommand.run(args: Array(args.dropFirst()))
         case "watch":   return WatchCommand.run(args: Array(args.dropFirst()))
         case "session": return SessionCommand.run(args: Array(args.dropFirst()))
+        case "chatgpt", "c2c": return ChatGPTCommand.run(args: Array(args.dropFirst()))
         case "debug":   return DebugCommand.run(args: Array(args.dropFirst()))
         case "monitor": return MonitorCommand.run(args: Array(args.dropFirst()))
         case "help", "-h", "--help":

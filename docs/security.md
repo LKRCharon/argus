@@ -1,9 +1,26 @@
 # Security & privacy
 
 Argus runs right next to an AI developer's most sensitive files. It sends no
-analytics or developer-operated telemetry. Network features are opt-in and use
-only endpoints the owner configures: Telegram for notifications and Agentlink
-for encrypted traffic between paired devices.
+analytics or developer-operated telemetry. Optional network features include
+Telegram notifications, paired devices, and a project-specific ChatGPT bridge.
+
+## ChatGPT project access
+
+The [review bridge](../agentlink/packages/chatgpt/README.md) uses a separate
+OAuth grant. A reviewer can inspect allowed project content, including files
+and images, diffs and released receipts. These results reach the connected
+service. The bridge does not expose desktop control or a command runner.
+
+Start with a dedicated project, check `.c2cignore`, and inspect logs before
+releasing them. A Git ignore rule does not establish a privacy boundary.
+The listener starts on loopback. Opting into a tunnel makes the endpoint and
+its discovery metadata publicly reachable. Review its provider and your
+ChatGPT workspace's data policies before sharing code. Only enter the pairing
+code on the verified OAuth page. Never publish the setup JSON or pairing links.
+
+Revoke the workspace with `argus chatgpt unpair -w <project>`, then close the
+listener with `argus chatgpt stop -w <project>`. Device grants, workspace
+grants and previously disclosed results have independent lifetimes.
 
 ## Local detection and optional transcript forwarding
 
@@ -27,7 +44,7 @@ The root helper accepts connections only from our own signed app / CLI / hook, p
 
 Team `GBQ3DN529X`, hardened runtime. Passes Gatekeeper cleanly — no quarantine-strip tricks.
 
-## Tokens stay local
+## Telegram token storage
 
 Telegram tokens are stored only in `0600` files on your machine.
 
