@@ -39,6 +39,8 @@ async function work(fn: () => Promise<unknown>) {
   try { await fn(); }
   catch (e) {
     const msg = e instanceof Error ? e.message : "操作失败，请刷新后重试。";
+    const submit = panel.querySelector<HTMLButtonElement>('button[type="submit"]');
+    if (submit?.textContent === "执行中…") { submit.textContent = "请重新预览"; submit.disabled = true; }
     const error = panel.querySelector<HTMLElement>("[role=alert]");
     if (!state) app.textContent = msg;
     else if (panel.open && error) error.textContent = msg;
@@ -174,6 +176,8 @@ async function submit(form: HTMLFormElement) {
   const data = new FormData(form), value = (name: string) => String(data.get(name) ?? "");
   const op = form.dataset.form;
   if (op === "commit") {
+    const submit = form.querySelector<HTMLButtonElement>('button[type="submit"]');
+    if (submit) submit.textContent = "执行中…";
     const result = await api<Result>("commit", { id: value("id"), ids: data.getAll("ids") });
     panel.close();
     if (result.id) {
@@ -252,6 +256,7 @@ async function click(act: string, id: string) {
     case "scope-delete": return preview({ op: act, scope: id });
     case "migrate": return preview({ op: act });
     case "measure": return preview({ op: act, ids: [id] });
+    case "diagnose": return preview({ op: act, id });
     case "measure-all": return measureAll();
     case "watch": return chooseBackup();
     case "gateway-demo": case "outage": case "stop-watch": {

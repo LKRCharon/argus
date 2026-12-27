@@ -3,11 +3,13 @@ import { type State } from "./storage";
 import { authorized, failure, models, modelBody, outputHeaders, prepare, Rejection } from "./gateway-wire";
 import { Meter, UsageReader } from "./gateway-usage";
 import { Bridge, translateRequest } from "./gateway-bridge";
+import { Diagnostics } from "./diagnostics";
 import type { Workbench } from "./workbench";
 
 type Target = { link: Binding; provider: Saved; rates?: Pricing; scope?: string; live: Live };
 type Inference = (url: URL, init: RequestInit, profile: Saved) => Promise<Response>;
 type Options = {
+  demo?: boolean;
   invoke?: Inference;
   activity?: (enabled: boolean) => void;
   result?: (tool: Tool, profile: string, status: number) => void;
@@ -22,6 +24,7 @@ export class LocalApi {
   private scoped = new Map<string, Live>();
   private readonly live = { codex: newLive(), claude: newLive(), agy: newLive(), dsh: newLive() };
   private readonly meter: Meter;
+  readonly diagnostics: Diagnostics;
   private readonly listener: Bun.Server<undefined>;
   private readonly unsubscribe: () => boolean;
   private readonly running = new Set<AbortController>();
@@ -32,6 +35,7 @@ export class LocalApi {
     const { state } = desk.vault.load();
     check(!state.pending && !desk.gatewayPort, "网关已经运行或需要先恢复配置。");
     this.meter = new Meter(desk.vault.dir);
+    this.diagnostics = new Diagnostics(desk, this.meter, options.demo ?? false);
     try {
       this.listener = Bun.serve({
         hostname: "127.0.0.1", port: state.gateway?.port ?? 0, development: false, reusePort: false,
@@ -224,6 +228,7 @@ export class LocalApi {
     if (this.stopping) return;
     this.stopping = true;
     this.unsubscribe();
+    this.diagnostics.close();
     for (const controller of this.running) controller.abort();
     this.listener.stop(true);
     this.desk.gatewayPort = undefined;

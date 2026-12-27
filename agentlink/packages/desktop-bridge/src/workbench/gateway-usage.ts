@@ -25,7 +25,7 @@ export class Meter {
       "input INTEGER DEFAULT 0, output INTEGER DEFAULT 0, measured INTEGER DEFAULT 0," +
       "priced INTEGER DEFAULT 0, usd REAL DEFAULT 0, PRIMARY KEY(month, profile, client))");
   }
-  take(tool: Tool, profile: string, rates?: Pricing) {
+  take(tool: Tool | "diagnostic", profile: string, rates?: Pricing) {
     const month = period();
     const accepted = this.db.query(
       "INSERT INTO totals (month, profile, client, requests) SELECT ?, ?, ?, 1 WHERE " +

@@ -17,6 +17,11 @@
 }
 * { box-sizing: border-box }
 .scope + .scope { margin-top: 14px }
+.diagnosis + .diagnosis { margin-top: 10px }
+.checks { display: grid; grid-template-columns: repeat(auto-fit,minmax(96px,1fr)); gap: 12px; padding: 16px 20px; border-top: 1px solid var(--line) }
+.checks > div { display: grid; gap: 3px; font-variant-numeric: tabular-nums }
+.checks .good { color: var(--ok) }
+.checks .failed { color: var(--bad) }
 .scope .pair small, .scope .pair code { white-space: normal; overflow-wrap: anywhere; user-select: text }
 body, p, h1, h2 { margin: 0 }
 button, input, select, textarea { font: inherit; color: inherit }

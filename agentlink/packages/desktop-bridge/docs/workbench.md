@@ -146,6 +146,17 @@ bun run workbench:verify --tool-turn
 - 可随时停止监测。工作台配置版本或主用供应商改变后规则会暂停。提交时如果原生内容偏离预览，工作台拒绝覆盖。一次切换后监测结束，可在历史中回滚。需要继续监测时重新启用。
 - 只在 `bun run workbench:demo` 的隔离环境提供「模拟故障」，可立即演练三次 503 和完整回滚，不调用供应商。
 
+### 兼容性检查 / Compatibility checks
+
+In **测速与切换**, use **检查兼容性** for one saved provider. Review its destinations and confirm. This is separate from catalog timing, automatic standby probes and routing. Each run can incur charges for up to five generation calls, each requesting up to 128 output tokens. It tests the provider's selected API directly. Demo responses are synthetic. A passing sample does not establish a maximum context length or guarantee client-specific features.
+
+普通测速只读模型目录。兼容性检查由用户逐次确认，向选定端点发送合成请求，最多 1 次目录读取和 5 次生成。可能产生费用，计入本机限制。四种协议均使用网关的请求编码与响应解析。检查内容如下。
+
+- 短文本必须准确返回随机短码。流式检查还要求 SSE 文本和完整结束事件，首字耗时按第一段可见内容计算。
+- 多轮回忆在约 4 KB 的模拟上下文开头放入短码，最后一轮要求复述。这里测的是该样本的回忆能力。
+- 工具调用要求返回唯一的 `argus_echo` 和匹配的 JSON 参数。回传使用新的随机结果，验证模型能准确读出。不会执行命令、访问 MCP、读取文件或发送已有对话。
+- 若服务没有模型目录，仍可验证生成。上游限流、生成鉴权失败、超时或触发本机限制会跳过余下检查。每次生成最多等待 15 秒，不跟随重定向，不重试。界面只保留本次运行的状态码、结论和时间，累计用量保存在本机。
+
 ### 项目与会话
 
 在「项目与会话」中分别建立 `review` 和 `write`，选不同供应商。两个终端分别运行下方命令。
