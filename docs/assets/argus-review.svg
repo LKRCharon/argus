@@ -1,0 +1,59 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 422" width="1200" height="422" role="img" aria-labelledby="title desc">
+  <title id="title">How Argus connects ChatGPT and Codex</title>
+  <desc id="desc">ChatGPT sends plans through the web conversation. Codex edits files and runs tests locally. ChatGPT reads evidence via a read-only MCP connection. The local simulation catches a coverage error and verifies its correction.</desc>
+  <defs>
+    <pattern id="dots" width="20" height="20" patternUnits="userSpaceOnUse">
+      <circle cx="4" cy="4" r="1.15" fill="#55736f" opacity=".19"/>
+    </pattern>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M1 1 9 5 1 9" stroke="#087568" stroke-width="1.6" fill="none" stroke-linejoin="round"/></marker>
+    <style>
+      text { font-family: Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; fill: #112e34 }
+      .title { font-size: 43px; font-weight: 700; letter-spacing: -1.8px }
+      .body { font-size: 22px; fill: #425f64 }
+      .small { font: 600 16px ui-monospace, 'DejaVu Sans Mono', monospace; letter-spacing: 1.6px; fill: #087568 }
+      .line { stroke: #087568; stroke-width: 2.5; fill: none; marker-end: url(#arrow) }
+      .link { font-weight: 600; font-size: 22px; fill: #076459 }
+      .metric { font-weight: 600; font-size: 23px; fill: #f4fbf7 }
+    </style>
+  </defs>
+  <rect width="1200" height="422" rx="22" fill="#f4f8f3"/>
+  <path d="M352 0h497v314H352z" fill="url(#dots)"/>
+  <g transform="translate(53 49)">
+    <rect x="0" y="0" width="67" height="60" rx="13" fill="#d0e9df"/>
+    <path d="M16 16h35v23H33l-9 8v-8h-8Z" stroke="#076459" stroke-width="2.8" stroke-linejoin="round" fill="none"/>
+    <path d="M24 24h19m-19 7h12" stroke="#076459" stroke-width="2.8" stroke-linecap="round"/>
+    <text x="87" y="36" class="small">IN THE BROWSER</text>
+    <text y="125" class="title">ChatGPT</text>
+    <text y="173" class="body">Plan a change.</text>
+    <text y="207" class="body">Review the diff and tests.</text>
+  </g>
+  <g transform="translate(880 49)">
+    <rect width="67" height="60" rx="13" fill="#152f3a"/>
+    <path d="m17 19 11 10-11 10m16 0h16" fill="none" stroke="#8de3bf" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round"/>
+    <text x="87" y="36" class="small">ON YOUR MACHINE</text>
+    <text y="125" class="title">Codex</text>
+    <text y="173" class="body">Edit the files.</text>
+    <text y="207" class="body">Run tests locally.</text>
+  </g>
+  <g text-anchor="middle">
+    <text x="600" y="93" class="link">Plan in the web chat</text>
+    <path class="line" d="M398 115h402"/>
+    <circle cx="399" cy="115" r="5" fill="#087568"/>
+    <text x="600" y="202" class="link">Evidence via read-only MCP</text>
+    <path class="line" d="M801 224H399"/>
+    <circle cx="801" cy="224" r="5" fill="#087568"/>
+  </g>
+  <path d="M0 312h1200v88q0 22-22 22H22Q0 422 0 400Z" fill="#112e34"/>
+  <g transform="translate(53 312)">
+    <text y="44" class="small" style="fill:#9ed1c7">LOCAL DEMO</text>
+    <text y="77" class="metric">Micro coverage</text>
+    <path d="M245 27v56m596-56v56" stroke="#426064" stroke-width="1.5"/>
+    <text x="301" y="44" class="small" style="fill:#c6dcd8">ROUND 1</text>
+    <text x="301" y="77" class="metric">50% <tspan fill="#ffbc8b">  /  Failed</tspan></text>
+    <path d="M510 57h43m-10-10 11 10-11 10" fill="none" stroke="#92baa9" stroke-width="2.5" stroke-linecap="round"/>
+    <text x="625" y="44" class="small" style="fill:#c6dcd8">ROUND 2</text>
+    <text x="625" y="77" class="metric">10% <tspan fill="#8de3bf">  /  Passed</tspan></text>
+    <text x="891" y="44" class="small" style="fill:#9ed1c7">AFTER REVIEW</text>
+    <text x="891" y="77" class="metric">Access revoked</text>
+  </g>
+</svg>

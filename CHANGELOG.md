@@ -4,6 +4,11 @@ All notable changes to Argus (formerly Electronic Clam) are documented here.
 
 ## [Unreleased]
 
+### ChatGPT review and local Codex execution
+
+- Run `bun run chatgpt demo` in AgentLink for a local two-round coverage review. It exercises ten read-only MCP tools, two isolated workspaces, OAuth pairing and revocation.
+- Install the Codex Skill with `bun run chatgpt install`. The Mac CLI accepts `argus chatgpt` and `argus c2c`. See the [connection and privacy guide](agentlink/packages/chatgpt/README.md) before allowing access to a project.
+
 ### Zero-VPS Tailscale One-Shot Deployment
 - **`bun run tailscale:up` / `agentlink tailscale up`** — all-in-one zero-cloud-server mode that runs Desktop Web, an embedded AgentLink E2EE Relay (`/ws`), and multi-peer `DeviceRuntimeHub` in a single `127.0.0.1` loopback process, publishes it privately over `tailscale serve` (trusted `https://<machine>.<tailnet>.ts.net` + `wss://.../ws`, never clobbering existing ports), auto-grants capabilities on confirm-verified pairing, auto-fills relay/code in Desktop Web `?transport=paired`, and enables direct Tailscale HTTPS Mac ↔ Windows collaboration MCP via `ARGUS_COLLAB_DEVICES` (with fail-closed `Tailscale-User-Login` owner verification in `--direct-web` mode). See `agentlink/packages/desktop-bridge/docs/tailscale.md`.
 

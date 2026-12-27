@@ -1,11 +1,10 @@
 <div align="center">
 
-<img src="docs/assets/argus-icon.png" width="120" alt="Argus" />
+<img src="docs/assets/argus-icon.png" width="84" alt="Argus" />
 
 # Argus
 
-**Agents must keep working — your Mac shouldn't cook trying.**
-它感知的是*工作*,而不只是一个在运行的进程。
+**让 ChatGPT 审查代码，Codex 在本机执行，手机随时跟进。**
 
 [![Platform](https://img.shields.io/badge/platform-macOS%2013%2B-black?logo=apple)](https://www.apple.com/macos/)
 [![Language](https://img.shields.io/badge/Swift-AppKit%20%2B%20IOKit-orange?logo=swift)](https://swift.org)
@@ -20,14 +19,40 @@
 
 ---
 
-## 亮点
+## 先试一次两轮复核
+
+第一组 1 次尝试命中 1 次，第二组 9 次尝试全部未命中。报告里写的总体命中率是 **50%**。问题出在哪？
+
+![ChatGPT 负责规划和复核，Codex 在本机执行。下方展示本地模拟的两轮结果。](docs/assets/argus-review.svg)
+
+准备好 [Bun](https://bun.sh) 1.3.14 和 Git，在本分支仓库根目录运行以下命令。
+
+```sh
+cd agentlink
+bun install --frozen-lockfile
+bun run chatgpt demo
+```
+
+第一轮按组取平均，复核失败。第二轮改成按全部尝试计算，10 次里命中 1 次，得到 **10%**。复核端重新读取当轮文件和测试回执，最后验证撤权生效。
+
+演示在本机模拟双方，实际走 OAuth 和 MCP，无需账号或公网地址。要接入网页版 ChatGPT，运行 `bun run chatgpt install` 并按[中文接入指南](agentlink/packages/chatgpt/README.zh-CN.md)完成授权。感谢 [Codex with ChatGPT](https://github.com/XiaoDuoYa/codex-with-chatgpt) 提供底层实现。
+
+| 想做什么 | 从这里开始 |
+| --- | --- |
+| 让 ChatGPT 读项目并审查修改 | [配置只读工作区](agentlink/packages/chatgpt/README.zh-CN.md) |
+| 在手机上跟进电脑上的任务 | [Tailscale 连接指南](agentlink/packages/desktop-bridge/docs/tailscale.md) |
+| 在 Mac 和 Windows 之间接力 | [跨设备协作](agentlink/packages/desktop-bridge/docs/collaboration.md) |
+
+如果有哪一步卡住了，欢迎[开 Issue](https://github.com/LKRCharon/argus/issues/new)。觉得有用，也欢迎给 [Argus](https://github.com/LKRCharon/argus) 点个 Star。
+
+## Mac 应用亮点
 
 - **合盖也保持唤醒。** 一个开关就能让 Mac 合上盖子后也不睡眠 —— 无需终端命令,也不必每次切换都输入密码。
 - **感知工作,而非进程。** 仅当编程代理*正在实际产出*时才保持唤醒;代理一停下,Mac 就能重新睡眠。
 - **开箱即用支持 5 个代理** —— Claude Code、Codex、Cursor、opencode、Antigravity —— 还可以自行添加其他代理。
 - **会随情况调整的安全防护。** 当电量或温度越过危险线时自动睡眠。
 - **感知远程活动。** 当你通过 SSH、屏幕共享或 Tailscale 使用时不会睡眠 —— 远程构建也不会中断。
-- **绝不读取你的对话或代码。** 代理检测只查看 transcript 的时间戳,从不读取其内容。
+- **可选的远程访问。** Mac 保活、手机查看会话和 ChatGPT 读取项目可以分别使用。启用远程功能前，请核对授予的权限和可读范围。
 
 ---
 
@@ -129,6 +154,9 @@ argus repair                          # recover a wedged/unreachable helper (rel
 argus keep --while <pid>
 argus watch <agent> [--grace s] [--check-interval s] [--max min] [--json]
 argus session start <name> [--message <text>] / stop <name> / list [--json]
+argus chatgpt demo
+argus chatgpt setup -w <project> [--tunnel]
+argus chatgpt status|unpair|stop -w <project>
 argus debug [agents] [--json]
 argus help
 ```
@@ -137,13 +165,10 @@ argus help
 
 ## 安全与隐私
 
-- 只读取文件时钟,不读取文件内容。
-- 没有遥测、没有追踪、没有分析。
-- 强制 XPC 调用方校验。
-- Developer ID 签名 + Apple 公证。
-- 令牌只留在本地。
-- 退出或崩溃时始终恢复睡眠。
-- 只有一条权限路径(`SMAppService`)。
+- Mac 保活与远程访问可以独立启用。本机辅助程序校验 XPC 调用方。
+- 手机端能访问哪些会话和操作取决于授权。开启 ChatGPT 复核后，所选项目中允许读取的内容可经 MCP 返回给已授权的客户端。
+- 连接前检查 `.c2cignore`。请勿在 Issue 中贴出配对链接、凭证、配置 JSON 或私人日志。
+- 要断开网页复核，先对该项目运行 `unpair`，再运行 `stop`。手机设备的授权需要另行管理。
 
 详情见[安全与隐私](docs/security.md)。
 

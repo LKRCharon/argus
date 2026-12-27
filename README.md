@@ -1,10 +1,10 @@
 <div align="center">
 
-<img src="docs/assets/argus-icon.png" width="120" alt="Argus" />
+<img src="docs/assets/argus-icon.png" width="84" alt="Argus" />
 
 # Argus
 
-**Keep your Mac awake while coding agents work, then restore normal sleep when they stop.**
+**Review changes with ChatGPT. Run Codex locally. Follow the work from your phone.**
 
 [![Platform](https://img.shields.io/badge/platform-macOS%2013%2B%20arm64-black?logo=apple)](https://www.apple.com/macos/)
 [![Language](https://img.shields.io/badge/language-Swift%20%2B%20AppKit-orange?logo=swift)](https://swift.org)
@@ -15,10 +15,41 @@
 
 </div>
 
-Argus is a local macOS menu-bar app with an AgentLink daemon, an optional
-self-hosted relay, a Mesh control path, and an Android companion. It observes
-local agent activity and exposes only the explicitly enabled, typed operations
-that each paired device is allowed to use.
+Argus keeps your Mac awake while coding agents work and restores normal sleep
+when they stop. You can also review code through a read-only ChatGPT connection
+or check in from a paired device. These features work independently.
+
+## Try a two-round code review
+
+One group scores 1/1, the other 0/9. A report says **50%**. The review asks
+for coverage across all attempts, so the correct result is **1/10**. Watch the
+reviewer check both reports against live files and test receipts.
+
+![Web planning, local execution, and the two-round coverage demo](docs/assets/argus-review.svg)
+
+From this checkout, with [Bun](https://bun.sh) 1.3.14 and Git installed, run
+
+```sh
+cd agentlink
+bun install --frozen-lockfile
+bun run chatgpt demo
+```
+
+The demo uses synthetic data and simulates both roles locally over real
+OAuth and MCP. No account or public endpoint is needed. For live reviews
+run `bun run chatgpt install` and follow the
+[ChatGPT connection guide](agentlink/packages/chatgpt/README.md).
+Built on [Codex with ChatGPT](https://github.com/XiaoDuoYa/codex-with-chatgpt).
+
+| I want to… | Start here |
+| --- | --- |
+| Review code without granting remote control | [ChatGPT and Codex](agentlink/packages/chatgpt/README.md) |
+| Check on a running task from a phone | [Private Tailscale setup](agentlink/packages/desktop-bridge/docs/tailscale.md) |
+| Move work between a Mac and a Windows PC | [Cross-device handoff](agentlink/packages/desktop-bridge/docs/collaboration.md) |
+| Keep my Mac awake during a run | [Build the menu-bar app](#quick-start) |
+
+If you try the demo, [tell us where you got stuck](https://github.com/LKRCharon/argus/issues/new).
+Star [Argus](https://github.com/LKRCharon/argus) to find it again.
 
 **Prerequisites and boundaries:** the source build currently targets Apple
 silicon (arm64) with a macOS 13.0 deployment target; it does not produce an
@@ -272,6 +303,9 @@ argus watch <agent> [--grace seconds] [--check-interval seconds] [--max minutes]
 argus session start <name>
 argus session stop <name>
 argus session list [--json]
+argus chatgpt demo
+argus chatgpt setup -w <project> [--tunnel]
+argus chatgpt status|unpair|stop -w <project>
 argus monitor
 argus debug [agents] [--json]
 argus help
