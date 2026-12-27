@@ -76,8 +76,12 @@ test("readAwakeSummary summarizes macOS history.json and ignores symlinks or mis
   expect(readAwakeSummary(emptyDir)).toBeNull();
 
   const linkDir = tempDir("awake-link-");
-  symlinkSync("/etc/hosts", join(linkDir, "history.json"));
-  expect(readAwakeSummary(linkDir)).toBeNull();
+  try {
+    symlinkSync(join(emptyDir, "missing"), join(linkDir, "history.json"));
+    expect(readAwakeSummary(linkDir)).toBeNull();
+  } catch (error: any) {
+    if (process.platform !== "win32" || (error?.code !== "EPERM" && error?.code !== "EACCES")) throw error;
+  }
 
   const validDir = tempDir("awake-ok-");
   const nowMs = Date.parse("2026-07-30T12:00:00Z");
@@ -144,6 +148,10 @@ test("gateway /api/fleet requires auth and aggregates online + offline devices w
   });
   cleanup.push(() => macUpstream.stop(true));
 
+  const deadServer = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response() });
+  const deadPort = deadServer.port;
+  await deadServer.stop(true);
+
   const basePath = "/r/" + "cd".repeat(20);
   const origin = "https://argus.example";
   const gateway = createGateway({
@@ -155,7 +163,7 @@ test("gateway /api/fleet requires auth and aggregates online + offline devices w
     webAssets,
     devices: [
       { id: "mac", name: "Mac", upstream: `http://127.0.0.1:${macUpstream.port}` },
-      { id: "win", name: "Windows", upstream: "http://127.0.0.1:1" },
+      { id: "win", name: "Windows", upstream: `http://127.0.0.1:${deadPort}` },
     ],
   });
   cleanup.push(() => gateway.stop());

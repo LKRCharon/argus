@@ -16,6 +16,14 @@ const turnId = "33333333-3333-4333-8333-333333333333";
 const cleanup: (() => unknown | Promise<unknown>)[] = [];
 afterEach(async () => { for (const stop of cleanup.splice(0).reverse()) await stop(); });
 
+/** Bun 1.3.14 can keep server.stop(true) pending after a server-initiated WS close. */
+function stopBounded(server: { stop(closeActiveConnections?: boolean): Promise<void> | void }) {
+  return new Promise<void>(resolve => {
+    const timer = setTimeout(resolve, 250);
+    Promise.resolve(server.stop(true)).finally(() => { clearTimeout(timer); resolve(); });
+  });
+}
+
 function setup(storePath = ":memory:", lostResponse: "creation" | "input" | null = null) {
   const creations = new Map<string, Record<string, any>>(), deliveries = new Map<string, Record<string, any>>();
   const calls = { create: 0, input: 0, interrupt: 0 };
@@ -79,7 +87,7 @@ function setup(storePath = ":memory:", lostResponse: "creation" | "input" | null
   };
   const store = new CollaborationStore(storePath);
   const client = new CollaborationClient([{ id: "pc", name: "PC", upstream }], store, fetchImpl);
-  cleanup.push(() => device.stop(true), () => store.close());
+  cleanup.push(() => stopBounded(device), () => store.close());
   return { client, store, calls, creations, deliveries, upstream, setLiveState: (state: string | null | undefined) => { liveState = state; } };
 }
 
@@ -222,7 +230,11 @@ test("the bundled stdio server starts with a private gateway config", async () =
   writeFileSync(join(root, "config.json"), JSON.stringify({ devices: [{ id: "pc", name: "PC", upstream }] }), { mode: 0o600 });
   const build = await Bun.build({ entrypoints: [join(import.meta.dir, "../src/collaboration-mcp.ts")], outdir: root, target: "bun", naming: "collaboration-mcp.js" });
   expect(build.success).toBe(true);
-  const transport = new StdioClientTransport({ command: process.execPath, args: ["run", join(root, "collaboration-mcp.js")], env: { PATH: process.env.PATH ?? "", ARGUS_GATEWAY_HOME: root } });
+  const childEnv: Record<string, string> = { PATH: process.env.PATH ?? "", ARGUS_GATEWAY_HOME: root };
+  for (const key of ["SYSTEMROOT", "SystemRoot", "COMSPEC", "ComSpec", "TEMP", "TMP", "USERPROFILE", "PATHEXT"]) {
+    if (process.env[key]) childEnv[key] = process.env[key]!;
+  }
+  const transport = new StdioClientTransport({ command: process.execPath, args: ["run", join(root, "collaboration-mcp.js")], env: childEnv });
   const mcp = new Client({ name: "collaboration-stdio-test", version: "1" });
   await mcp.connect(transport);
   cleanup.push(() => mcp.close());

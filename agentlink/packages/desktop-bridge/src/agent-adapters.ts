@@ -1,5 +1,5 @@
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
-import { basename, join, resolve } from "node:path";
+import { basename, join, resolve, sep } from "node:path";
 import { homedir } from "node:os";
 import { spawn, type ChildProcess } from "node:child_process";
 import type { DesktopBridge } from "./bridge";
@@ -319,7 +319,7 @@ export class ClaudeCodeAdapter implements AgentRuntimeAdapter {
     if (this.options.allowedRoots?.length) {
       const ok = this.options.allowedRoots.some(root => {
         const base = resolve(root);
-        return resolved === base || resolved.startsWith(base + "/");
+        return resolved === base || resolved.startsWith(base + sep);
       });
       if (!ok) throw new Error("工作目录不在允许范围内");
     }

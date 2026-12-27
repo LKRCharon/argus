@@ -17,6 +17,13 @@ afterEach(async () => {
   for (const fn of cleanups.splice(0).reverse()) await fn();
 });
 
+function stopBounded(server: { stop(closeActiveConnections?: boolean): Promise<void> | void }) {
+  return new Promise<void>(resolve => {
+    const timer = setTimeout(resolve, 250);
+    Promise.resolve(server.stop(true)).finally(() => { clearTimeout(timer); resolve(); });
+  });
+}
+
 class FakeBridge extends EventEmitter {
   ipc = { connected: true };
   subscribed = new Map<string, number>();
@@ -56,6 +63,7 @@ test("DeviceRuntimeHub serves multiple peers concurrently with live streaming pa
 
   const bridge = new FakeBridge();
   const journal = new DeviceJournal(":memory:");
+  cleanups.push(() => journal.close());
   const hub = new DeviceRuntimeHub(configPath, {
     bridge: bridge as unknown as DesktopBridge,
     journal,
@@ -68,7 +76,7 @@ test("DeviceRuntimeHub serves multiple peers concurrently with live streaming pa
   expect(hub.configuredPeerIds().sort()).toEqual([fpA, fpB].sort());
 
   const relay = createRelayServer(0, "127.0.0.1");
-  cleanups.push(() => relay.stop(true));
+  cleanups.push(() => stopBounded(relay));
   const relayUrl = `ws://127.0.0.1:${relay.port}/ws`;
 
   async function connectPeer(fp: string, ltk: Uint8Array) {

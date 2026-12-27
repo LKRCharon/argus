@@ -56,22 +56,33 @@ function makeRepo(): string {
   return repo;
 }
 
+function tryCreateSymlink(target: string, linkPath: string): boolean {
+  try {
+    symlinkSync(target, linkPath);
+    return true;
+  } catch (error: any) {
+    if (process.platform === "win32" && (error?.code === "EPERM" || error?.code === "EACCES")) return false;
+    throw error;
+  }
+}
+
 test("captureDirtyWorkspace captures modified, untracked, and deleted files while skipping or rejecting symlinks", () => {
   const repo = makeRepo();
   writeFileSync(join(repo, "src/index.ts"), "export const v = 2;\n");
   writeFileSync(join(repo, "src/new.ts"), "export const added = true;\n");
   unlinkSync(join(repo, "src/obsolete.ts"));
-  symlinkSync("/etc/hosts", join(repo, "evil-link"));
+  const linked = tryCreateSymlink(join(repo, "README.md"), join(repo, "evil-link"));
 
   const { bundle, skipped } = captureDirtyWorkspace(repo);
   expect(bundle.baseCommit).toMatch(/^[a-f0-9]{40}$/);
   expect(bundle.branch).toBe("main");
   expect(bundle.files.map(f => f.path)).toEqual(["src/index.ts", "src/new.ts"]);
   expect(bundle.deleted).toEqual(["src/obsolete.ts"]);
-  expect(skipped).toEqual([{ path: "evil-link", reason: "symlink" }]);
+  if (linked) {
+    expect(skipped).toEqual([{ path: "evil-link", reason: "symlink" }]);
+    expect(() => captureDirtyWorkspace(repo, { strict: true })).toThrow("symlink");
+  }
   expect(verifyHandoffBundle(bundle).bundle.handoffId).toBe(bundle.handoffId);
-
-  expect(() => captureDirtyWorkspace(repo, { strict: true })).toThrow("symlink");
 });
 
 test("verifyHandoffBundle fails closed on tampering, traversal, and unsafe paths", () => {
@@ -162,8 +173,10 @@ test("isolated-files handoff rejects symlinks created in staged workspace during
   const staged = store.stage(bundle, { handoffKey: "handoff_files_only_01", mode: "isolated-files" });
   expect(staged.mode).toBe("isolated-files");
 
-  symlinkSync("/etc/passwd", join(staged.workspace, "leak"));
-  expect(() => store.captureResult("handoff_files_only_01")).toThrow("symbolic link");
+  const linked = tryCreateSymlink(join(repo, "README.md"), join(staged.workspace, "leak"));
+  if (linked) {
+    expect(() => store.captureResult("handoff_files_only_01")).toThrow("symbolic link");
+  }
 });
 
 test("MCP handoff tools sync dirty workspace between devices and pull verified diff without leaking base64", async () => {
